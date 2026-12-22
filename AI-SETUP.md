@@ -33,7 +33,20 @@
 | 硅基流动 | `https://api.siliconflow.cn/v1` |
 | OpenRouter | `https://openrouter.ai/api/v1` |
 
+| Codex 订阅（本机 CLIProxyAPI） | `http://127.0.0.1:8317/v1`（模型 `gpt-6.2-sol`），见下面 |
+
 模型名用用户的 Key 查 `GET {base}/models`，挑一个又快又便宜的对话模型，不要凭记忆写。
+
+### 用户想用 Codex 订阅
+
+**只在用户主动提出时做。** 先告诉用户：这不是 OpenAI 官方提供的接法，账号可能被限制，接法也可能失效；只给自己用，不要分享。用户同意了再继续。
+
+1. 装 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)。Mac 可以用 `brew install cliproxyapi`，Windows 从它的 Releases 下载；想要界面就用 [EasyCLIProxyAPI](https://github.com/router-for-me/EasyCLIProxyAPI)。配置格式以它当前的官方说明为准。
+2. 配置里把 `host` 设成 `127.0.0.1`（留空会让同一网络里的其他设备也能连），`api-keys` 换成一串随机的长密钥，不要留示例值。
+3. 用 `cli-proxy-api --codex-login` 打开登录页，让用户自己登录。不要碰、不要打印它保存的登录凭证。
+4. 启动后查 `GET http://127.0.0.1:8317/v1/models` 确认模型名，再写进 `tlCompat`：`base` 是上面的地址，`key` 是第 2 步那串密钥。
+
+它听不了声音，没字幕的视频还要另外填 Gemini 或千问。
 
 ## 3. 每家能做什么
 
@@ -43,7 +56,7 @@
 | 千问 | ✓ | ✓ | ✓ | ✓ |
 | OpenAI | ✓ | ✓ | ✓ | 只有直播 |
 | Claude | | ✓ | ✓ | |
-| DeepSeek 等 | | ✓ | ✓ | |
+| DeepSeek 等、Codex 订阅 | | ✓ | ✓ | |
 
 用户只有 Claude 或 DeepSeek 时，要提醒他：没字幕的视频翻不了，再加一把 Gemini（有免费额度）就全了。
 

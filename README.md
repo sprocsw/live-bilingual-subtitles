@@ -45,12 +45,28 @@
 | OpenAI | ✓ | ✓ | ✓ | 只有直播 |
 | Claude | | ✓ | ✓ | |
 | DeepSeek、Kimi、智谱、豆包等 | | ✓ | ✓ | |
+| Codex（ChatGPT 账号，[要多装一个程序](#有-codex-的可以不买-key)） | | ✓ | ✓ | |
 
 Gemini、OpenAI、Claude 在中国大陆一般连不上，可以用千问或 DeepSeek。
 
 ### 不想自己填？让 AI 帮你
 
 点设置页的「复制给 AI 的话」，连同你的 Key 发给 Claude Code、Codex 这类能改电脑文件的 AI。它写好后，点一下插件图标就生效。给 AI 看的说明在 [AI-SETUP.md](AI-SETUP.md)。
+
+### 有 Codex 的，可以不买 Key
+
+能用 Codex 的 ChatGPT 账号，可以借开源程序 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)（简称 CPA）接进来，用 Codex 的额度翻字幕、翻帖子、改草稿。它听不了声音，**没字幕的视频和直播还是要填 Gemini 或千问**。
+
+> **先看风险。** 这不是 OpenAI 官方提供的接法。[OpenAI 的条款](https://openai.com/policies/terms-of-use/)没有点名 CPA，但禁止共用账号、绕过限制。2026 年 8 月有[媒体转述](https://0dev.duckdns.org/en/posts/openai-clarifies-codex-limits-subscription-to-api-sharing-triggers-anti-fraud-systems) Codex 负责人的话，说正在限制把订阅转成 API 的用法。账号可能被限制，这个接法也可能哪天就失效。重要的账号别用，只给自己用，不要分享或转卖。
+
+1. 下载 CPA 的桌面版 [EasyCLIProxyAPI](https://github.com/router-for-me/EasyCLIProxyAPI/releases/latest)，Windows 选 `Windows` 的 zip，Mac 选 `Darwin` 的 dmg。打开后跟着「新手模式」把代理启动起来。
+2. 点左边的「OAuth」，在「Codex OAuth」下面点「添加账号」，登录你的 ChatGPT。
+3. 回到「首页」，在「连接到 CPA」里选 OpenAI，复制「API Base URL」和「访问密钥」。
+4. 打开插件设置页的「其他模型」，选「自己填地址」。地址填刚才的 API Base URL（一般是 `http://127.0.0.1:8317/v1`），Key 填访问密钥，模型填 `gpt-6.2-sol`，点「测试」。
+
+用的时候 CPA 要一直开着。「其他模型」只能填一家，填了它就不能同时填 DeepSeek。
+
+我在 Mac 上用命令行版的 CPA 测过：字幕、帖子翻译、看图和改草稿都能用，一次两三秒。桌面版的步骤是照它的官方说明写的，没有实际装过。
 
 <p>
 <img src="images/popup.webp" width="34%" alt="点图标弹出的小窗">
