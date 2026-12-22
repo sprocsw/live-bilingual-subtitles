@@ -1,0 +1,126 @@
+# 实时双语字幕
+
+看英文视频、刷 X 用的浏览器小插件。免费，用你自己的 API Key。
+
+**[下载最新版压缩包](https://github.com/sprocsw/live-bilingual-subtitles/releases/latest)** · Windows、Mac、Linux 的 Chrome 都能装
+
+<p>
+<img src="images/1-intro.webp" width="32%" alt="全部功能">
+<img src="images/2-video.webp" width="32%" alt="看视频">
+<img src="images/3-post.webp" width="32%" alt="刷帖子">
+</p>
+
+## 能做什么
+
+| 在哪 | 点什么 | 得到什么 |
+|---|---|---|
+| 任何网页的视频 | 「译」 | 双语字幕，直播也行 |
+| 字幕开着时 | 「同」 | 中文配音 |
+| X 帖子 | 「翻」 | 译文 |
+| X 帖子 | 「析」 | 讲清背景、要点和立场 |
+| X 帖子 | 下载箭头 | 最高清视频、原图 |
+| X 回复框、发帖框 | 「改」 | 把随手写的草稿改顺 |
+| X 回复框、发帖框 | 「英」 | 写中文，变成地道英文（能换别的语言） |
+
+「改」和「英」只换框里的字，**不会替你发出去**。翻过的视频会存在本机，再看不花钱，也能导出 SRT。
+
+## 安装，大约 3 分钟
+
+1. 到[下载页](https://github.com/sprocsw/live-bilingual-subtitles/releases/latest)下载 `live-bilingual-subtitles-….zip`，**解压**到一个以后不会删的地方。
+2. Chrome 地址栏输入 `chrome://extensions`，打开右上角的「开发者模式」。
+3. 点「加载已解压的扩展程序」，选解压出来的 **`extension`** 文件夹。
+4. 会自动打开设置页，填一把 Key，点「测试」。
+5. 已经开着的网页刷新一下，就能用了。
+
+建议点浏览器右上角的拼图图标，把插件固定出来。
+
+## 填哪家的 Key
+
+**装上后要填 Key 才能翻译。** 只想填一把就选 [Gemini](https://aistudio.google.com/apikey)，它有免费额度。只用「下载」和「复制」的话不用填。
+
+| | 没字幕的视频、直播 | 自带外文字幕的视频 | X 帖子 | 中文配音 |
+|---|---|---|---|---|
+| Gemini | ✓ | ✓ | ✓ | 只有直播 |
+| 千问（阿里云百炼） | ✓ | ✓ | ✓ | ✓ |
+| OpenAI | ✓ | ✓ | ✓ | 只有直播 |
+| Claude | | ✓ | ✓ | |
+| DeepSeek、Kimi、智谱、豆包等 | | ✓ | ✓ | |
+
+Gemini、OpenAI、Claude 在中国大陆一般连不上，可以用千问或 DeepSeek。
+
+### 不想自己填？让 AI 帮你
+
+点设置页的「复制给 AI 的话」，连同你的 Key 发给 Claude Code、Codex 这类能改电脑文件的 AI。它写好后，点一下插件图标就生效。给 AI 看的说明在 [AI-SETUP.md](AI-SETUP.md)。
+
+<p>
+<img src="images/popup.webp" width="34%" alt="点图标弹出的小窗">
+<img src="images/settings.webp" width="60%" alt="设置页">
+</p>
+
+## 用之前请看
+
+**钱**
+- 插件不收费，**各家 API 的费用由你自己付**，插件里的价格和用量只是估算，以账单为准。建议先在各家后台设一个消费上限。
+- 插件默认当你的 Gemini Key 是免费的。**绑过付费账号的，请到「更多 Key 选项」关掉「Gemini Key 是免费层」**，不然会一直先用它。
+- 填了好几家时，一家用不了会自动换下一家，也就可能花到别家的钱。不想用哪家，在「高级」里取消勾选。
+
+**Key**
+- Key 没有加密，存在你这台电脑的浏览器里。**不要在公用电脑上填。**
+- 填过 `keys.local.json` 的 `extension` 文件夹**不要发给别人**，里面有你的 Key。想分享就发这个页面的链接。
+
+**隐私**
+- 没有自己的服务器，不收集数据。
+- 要翻译的声音、字幕、帖子和配图会直接发给你选的那家模型公司。Gemini 免费层的内容，Google 可能拿去改进产品。
+- 取长帖全文、对话和下载地址时，会把帖子编号发给第三方服务 [FxTwitter](https://github.com/FxEmbed/FxEmbed)。
+- **私密、涉密的会议和视频不要用它翻。**
+
+**使用**
+- 解压后的文件夹**不能删、不能挪**，不然插件会失效。
+- 不会自动更新。更新时下载新版，覆盖原来的文件夹，再到 `chrome://extensions` 点一下重新加载。Key 会留着。
+- AI 会听错、翻错、理解错，重要内容请核对原文。
+- 下载的视频和图片，版权归原作者，转发、商用前要先得到同意。
+- X 改版后，帖子上的按钮可能会失灵，等更新就行。
+
+## 常见问题
+
+<details><summary>在视频上找不到「译」</summary>
+
+先刷新网页，再把鼠标移到视频上。X、YouTube、B 站的「译」在播放器控制栏里，其他网站在视频右上角。还是没有，就点浏览器右上角的插件图标，从小窗里开始。
+</details>
+
+<details><summary>点了没有字幕</summary>
+
+看视频上的提示，多半是 Key 不对、没额度或网络不通，可以到设置页点「测试」。有的网站取不到视频的声音，在小窗里点「改用整页声音」。
+</details>
+
+<details><summary>快捷键 Alt+Shift+Y 没反应</summary>
+
+Windows 上 Alt+Shift 可能被用来切换输入法。到 `chrome://extensions/shortcuts` 换一个。
+</details>
+
+<details><summary>Windows 能用吗？Edge 呢？手机呢？</summary>
+
+Windows 能装，插件里没有只认 Mac 的东西。不过目前只在 Mac 的 Chrome 上完整测过，Windows 上遇到问题请[告诉我](https://github.com/sprocsw/live-bilingual-subtitles/issues)。Edge 用的是同样的插件格式，应该能装，没测过。需要 Chrome 116 或更新的版本。手机、Safari、Firefox 不行。
+</details>
+
+<details><summary>为什么要那么多权限？</summary>
+
+- **读取所有网站**：要在任何网页的视频上加字幕，也要连接你选的模型。
+- **录制标签页声音**：只在你开始翻译整页声音时用。
+- **下载**：存 X 上的视频和图片。
+- **修改网络请求**：给语音接口带上你的 Key，浏览器的语音连接没有别的办法带。
+</details>
+
+## 反馈
+
+有问题到 [Issues](https://github.com/sprocsw/live-bilingual-subtitles/issues) 说，写清楚系统、浏览器版本和网址。**截图前先遮住 Key。**
+
+## 许可
+
+代码用 [MIT 许可](LICENSE)。其中「去掉 AI 味」的中文改写规则改编自别人的作品，**只能非商业使用**，见 [NOTICE.md](NOTICE.md)。
+
+和 X、Google、OpenAI、Anthropic、阿里云、DeepSeek 等公司没有关系，名字和商标归各自所有。
+
+---
+
+**English**: A Chrome extension (Manifest V3) that adds live bilingual subtitles to any web video, dubs it, and translates, explains or downloads X posts. Bring your own API key (Gemini, OpenAI, Claude, Qwen, or any OpenAI-compatible endpoint). The interface is in Chinese. Download the zip from [Releases](https://github.com/sprocsw/live-bilingual-subtitles/releases/latest), unzip, then load the `extension` folder from `chrome://extensions` in developer mode.

@@ -1,0 +1,24 @@
+/* 设置页和小窗共用的颜色：跟图标走，蓝色为主、黄色点缀；跟系统切换深浅色 */
+:root {
+  color-scheme: dark;
+  --bg: #0e1116; --surface: #161b23; --inset: #0b0e13; --line: #2a323f; --line-soft: #1f2632;
+  --fg: #f1f4f9; --mute: #9ca7b8; --faint: #6d788a;
+  --acc: #7db0ff; --acc-fill: #2f6bed; --acc-ink: #ffffff; --acc-soft: rgba(96, 156, 255, .13); --acc-line: rgba(125, 176, 255, .45);
+  --ok: #5fd39a; --ok-soft: rgba(95, 211, 154, .12); --sun: #ffd040;
+  --warn: #e7b36a; --warn-soft: rgba(231, 179, 106, .1); --bad: #f08a8a; --bad-soft: rgba(240, 138, 138, .1);
+  --off: #465063; --hover: rgba(255, 255, 255, .05);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f5f6f9; --surface: #ffffff; --inset: #f1f3f7; --line: #dce1ea; --line-soft: #ebeef4;
+    --fg: #182033; --mute: #566176; --faint: #8390a5;
+    --acc: #2359d6; --acc-fill: #2563eb; --acc-ink: #ffffff; --acc-soft: rgba(37, 99, 235, .08); --acc-line: rgba(37, 99, 235, .4);
+    --ok: #157f4c; --ok-soft: rgba(21, 127, 76, .09); --sun: #f2b600;
+    --warn: #8a5412; --warn-soft: rgba(138, 84, 18, .08); --bad: #b4232c; --bad-soft: rgba(180, 35, 44, .07);
+    --off: #bcc5d3; --hover: rgba(20, 40, 90, .045);
+  }
+}
+/* 下拉框的箭头：系统自带的贴着右边，自己画一个 */
+select { appearance: none; padding-right: 30px !important; background-repeat: no-repeat !important; background-position: right 10px center !important; background-size: 11px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%238793a6' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 4 4 4 4-4'/%3E%3C/svg%3E") !important; }

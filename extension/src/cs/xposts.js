@@ -1,0 +1,747 @@
+// X（推特）帖子：在每条帖子右上角 Grok 图标左边加几个小按钮
+//  「翻」帖子文字和目标语言不一样时才出现（X 自己翻过的会标成目标语言，就不出现）；点了即时翻译，再点切回原文
+//  复制图标：点了把整条帖子（作者、时间、链接、全文、译文、引用、图片视频地址、互动数）复制成纯文本，不花钱
+//  下载箭头：帖子（连引用帖）里有图或视频时才出现，点一下全部下载，图片取原图、视频取最高清，不花钱；存好了变成绿色对号。
+//    点开大图、视频的界面里，底下那一排最右边也有，只下正在看的这一个
+//  「析」点了让模型分析这条帖子：背景、要点、立场、要注意的地方
+//  「改」在回复框、发帖框的「回复」「发帖」按钮左边：把口述的草稿改顺，直接换进框里；点「原」换回原文。不会替用户发出去
+//  「英」在「改」右边：改顺后写成英文（设置里可换成别的语言，或不显示）
+// 线路（Claude API / 本机 CPA）、模型、推理强度在设置页选；选的那条不行就换另一条
+(() => {
+  const XLS = globalThis.XLS;
+  if (!XLS || window.top !== window) return;
+  const testPage = location.hostname === 'localhost' && /^\/xmock(\/|$)/.test(location.pathname); // 测试用的仿真页面（/xmock/用户/status/编号 仿帖子详情页）
+  // 每次加载一个编号：插件重载后会把新脚本补进已打开的 X 页面，旧脚本留下的按钮（点了没反应）按编号认出来换掉
+  // 编号前半是加载时间：新脚本只换掉比自己旧的按钮，旧脚本不会反过来换掉新的
+  const GEN = Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+  const older = (g) => !g || parseInt(g, 10) < parseInt(GEN, 10) || (parseInt(g, 10) === parseInt(GEN, 10) && g !== GEN);
+  if (!testPage && !/(^|\.)(x|twitter)\.com$/.test(location.hostname)) return;
+
+  const CSS = `
+  :host { display: inline-flex; align-items: center; gap: 2px; margin-right: 2px; vertical-align: middle; }
+  :host([data-line]) { display: flex; justify-content: flex-end; margin: 6px 0 0; }
+  button { all: unset; cursor: pointer; font: 600 13px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: rgb(113,118,123);
+    min-width: 26px; height: 26px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; padding: 0 4px; box-sizing: border-box; }
+  button:hover { color: rgb(29,155,240); background: rgba(29,155,240,.1); }
+  button.on { color: rgb(29,155,240); }
+  button.got, button.got:hover { color: rgb(0,186,124); }
+  button.got:hover { background: rgba(0,186,124,.12); }
+  button.busy { animation: blink 1s infinite; }
+  button[hidden] { display: none; }
+  @keyframes blink { 50% { opacity: .35; } }`;
+
+  let settings = null;
+  const load = async () => { settings = await XLS.loadSettings(); };
+  load();
+  try { chrome.storage.onChanged.addListener((c) => { if (c.settings) load(); }); } catch (e) {}
+
+  const cache = new Map(); // 帖子编号|目标语言 → { tr: Map(段落原文 → 译文), via, an: {text, via} }
+  const langNames = (() => { try { return new Intl.DisplayNames(['zh-Hans'], { type: 'language' }); } catch (e) { return null; } })();
+  const langLabel = (code) => { try { return langNames?.of(code) || code; } catch (e) { return code; } };
+  const targetName = () => (XLS.LANGS.find((l) => l.id === settings.targetLang) || XLS.LANGS[0]).name;
+  const stop = (e) => { e.stopPropagation(); };
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  // 2026-12-11 X 改版：去掉了全部 data-testid，也没有 <time> 了。帖子是 article[data-xp-post]，
+  // 引用的帖子是套在里面的另一个 article；正文是 div[data-xp-text][lang]（X 自动翻过的正文没有 lang）。
+  // 新旧两套选择器都留着，哪套命中用哪套。
+  const POST_SEL = 'article[data-xp-post], article[data-testid="tweet"]';
+  // 转帖（个人主页的「转帖」页等，2026-12-15 看的真实页面）外面还包着一层：article[data-xp-post] 里是「某某 已转帖」那行
+  // 加一个 article，里面这个才是帖子。外层自己没有作者、点赞这些，靠这个和「帖子里套着引用帖」区分
+  const isWrap = (a) => [...a.children].some((c) => c.tagName === 'ARTICLE') &&
+    ![...a.querySelectorAll('[data-engagement-action], [data-xp-author], [data-testid="User-Name"]')].some((x) => x.closest('article') === a);
+  const ownPost = (el) => {
+    let a = el.closest('article');
+    for (let p; (p = a?.parentElement?.closest('article')) && !isWrap(p);) a = p;
+    return a;
+  };
+  // 页面上所有的帖子（不含引用帖；转帖取里面那层）
+  const allPosts = () => [...document.querySelectorAll(POST_SEL)].filter((a) => !a.parentElement?.closest('article'))
+    .flatMap((a) => (isWrap(a) ? [...a.children].filter((c) => c.tagName === 'ARTICLE') : [a]));
+  const nestedPost = (art) => [...art.querySelectorAll('article')].find((a) => a !== art) || null;
+  // 帖子自己的 /用户名/status/数字 链接（不取引用帖里的）
+  const statusLink = (art) => {
+    const own = (x) => x.closest('article') === art;
+    const links = [...art.querySelectorAll('a[href*="/status/"]')].filter(own);
+    return links.find((x) => x.querySelector('time')) || links.find((x) => /-time$/.test(x.id || '')) ||
+      links.find((x) => /^\/[^/]+\/status\/\d+\/?$/.test(x.getAttribute('href') || ''));
+  };
+  const postId = (art) => {
+    const a = statusLink(art);
+    return a && (a.getAttribute('href').match(/\/status\/(\d+)/) || [])[1];
+  };
+  // 帖子编号里带着发帖时间（雪花 ID）：新版页面没有 <time> 时用它
+  const idTime = (id) => { try { return new Date(Number(BigInt(id) >> 22n) + 1288834974657).toISOString(); } catch (e) { return ''; } };
+  // 需要翻译的段落：语言已知、不是目标语言（X 自己翻过的会改成目标语言的代码）
+  const SKIP_LANG = /^(und|zxx|qme|qht|qam|qct|qst|art)$/;
+  const needTl = (el) => {
+    const lang = (el.getAttribute('lang') || '').trim();
+    return lang && !SKIP_LANG.test(lang) && el.innerText.trim() && !XLS.isTargetLang(lang, '', settings.targetLang);
+  };
+  // 帖子正文（含引用帖的正文）：新版 div[data-xp-text]，X 自动翻过的正文只有 span[id$="-text"] 外面那层 div[dir]
+  const textEls = (art) => {
+    const set = new Set(art.querySelectorAll('[data-xp-text], [data-testid="tweetText"]'));
+    for (const sp of art.querySelectorAll('span[id$="-text"]')) { const d = sp.closest('div[dir]'); if (d && art.contains(d)) set.add(d); }
+    // 引用帖里 X 自动翻过的正文连 id 都没有：认 div[dir].text-body，排除作者名（在 [data-xp-author] 的链接里）
+    for (const d of art.querySelectorAll('article div[dir].text-body')) if (!d.closest('[data-xp-author], a')) set.add(d);
+    return [...set].filter((el) => ownPost(el) === art && !el.closest('.xls-tr'))
+      .filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)));
+  };
+
+  function readPost(art) {
+    const names = (el) => {
+      const t = (el?.innerText || '').split('\n').map((x) => x.trim()).filter(Boolean);
+      return { author: t[0] || '', handle: t.find((x) => x.startsWith('@')) || '' };
+    };
+    const quoteBox = nestedPost(art) ||
+      [...art.querySelectorAll('div[role="link"]')].find((d) => d.querySelector('[data-testid="tweetText"], [data-testid="User-Name"]'));
+    const els = textEls(art);
+    const main = els.find((el) => !quoteBox || !quoteBox.contains(el));
+    const q = quoteBox && els.find((el) => quoteBox.contains(el));
+    // 配图和视频封面：自己的和引用帖里的分开记（引用帖常常只有一张截图，没有文字）
+    const media = (inQuote) => {
+      const out = [], seen = new Set();
+      for (const el of art.querySelectorAll('img, video')) {
+        if (!!(quoteBox && quoteBox.contains(el)) !== inQuote || el.closest('.xls-an, .xls-tr')) continue;
+        const src = (el.tagName === 'VIDEO' ? el.poster : el.src) || '';
+        const m = src.match(/^https:\/\/pbs\.twimg\.com\/(media|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/[^?]+/);
+        if (!m || seen.has(m[0])) continue;
+        seen.add(m[0]);
+        out.push({ url: src.replace(/name=\w+/, 'name=medium'), video: m[1] !== 'media' });
+      }
+      return out;
+    };
+    const isMore = (e) => /^(显示更多|Show more|顯示更多)$/.test(e.innerText.trim());
+    const card = art.querySelector('[data-testid="card.wrapper"]');
+    // 作者：老版 User-Name、新版 data-xp-author 那一块；都没有就取帖子开头几行（置顶帖第一行是「已置顶」，不是名字）
+    const nameEl = (box) => box.querySelector('[data-testid="User-Name"], [data-xp-author]') || box;
+    const head = (box) => { const n = names(nameEl(box)); return n.handle ? n : { author: n.author, handle: '' }; };
+    const showMore = [...art.querySelectorAll('button, a, span[role="button"]')]
+      .some((e) => (!quoteBox || !quoteBox.contains(e)) && isMore(e));
+    // 插件自己翻出来、正显示着的译文
+    const trOf = (el) => (el?.dataset.xlsTr === 'on' && el.nextElementSibling?.classList.contains('xls-tr') ? el.nextElementSibling.lastElementChild.textContent : '');
+    const id = postId(art);
+    const qMedia = quoteBox ? media(true) : [];
+    const quote = quoteBox && {
+      ...head(quoteBox),
+      text: q?.innerText || '',
+      translated: trOf(q),
+      truncated: [...quoteBox.querySelectorAll('button, a, span')].some(isMore),
+      images: qMedia,
+      // 既没正文也没图（长文章、投票之类）：把框里显示的字都带上
+      other: q || qMedia.length ? '' : quoteBox.innerText.replace(/\s*\n\s*/g, '\n').slice(0, 800),
+    };
+    return {
+      ...head(art),
+      time: art.querySelector('time')?.getAttribute('datetime') || (id ? idTime(id) : ''),
+      text: main?.innerText || '',
+      translated: trOf(main),
+      truncated: !!art.querySelector('[data-testid="tweet-text-show-more-link"]') || showMore,
+      quote: quote || null,
+      card: card ? card.innerText.replace(/\s+/g, ' ').slice(0, 300) : '',
+      images: media(false),
+    };
+  }
+
+  // 这条帖子回复的是哪条（2026-12-22 看的真实页面）：
+  //  时间线（主页、某人的「回复」页）上，回复和它的上一楼放在同一个格子 li[data-xp-cell] 里，上一楼在前；
+  //  帖子详情页上每条一个格子：网址里那条（主帖）和它上面的楼层是一串，上一条就是它回复的；主帖下面的评论回复的是主帖。
+  // 认不出就返回 null，由后台看情况用 FxTwitter 查
+  function parentOf(art) {
+    const posts = allPosts(), i = posts.indexOf(art);
+    if (i < 0) return null;
+    const cell = art.closest('li[data-xp-cell], [data-testid="cellInnerDiv"]');
+    const prev = cell && posts.slice(0, i).reverse().find((p) => cell.contains(p));
+    if (prev) return { art: prev, rel: 'reply' };
+    const sid = (location.pathname.match(/\/status\/(\d+)/) || [])[1];
+    const fi = sid ? posts.findIndex((p) => postId(p) === sid) : -1;
+    if (fi < 0) return null;
+    if (i <= fi) return i > 0 ? { art: posts[i - 1], rel: 'reply' } : null;
+    return { art: posts[fi], rel: 'thread' };
+  }
+  function parentPost(art) {
+    const pa = parentOf(art);
+    if (!pa) return null;
+    const p = readPost(pa.art);
+    return { id: postId(pa.art) || '', rel: pa.rel, author: p.author, handle: p.handle, time: p.time, text: p.text, translated: p.translated,
+      truncated: p.truncated, card: p.card, images: p.images, quote: p.quote };
+  }
+
+  // ---------- 「翻」 ----------
+  async function toggleTl(art, btn) {
+    const els = textEls(art);
+    const shown = els.filter((el) => el.dataset.xlsTr === 'on');
+    if (shown.length) { // 正在显示译文：切回原文
+      for (const el of shown) { el.style.display = ''; el.dataset.xlsTr = 'off'; el.nextElementSibling?.classList.contains('xls-tr') && el.nextElementSibling.remove(); }
+      btn.classList.remove('on');
+      return;
+    }
+    const todo = els.filter(needTl);
+    if (!todo.length) return;
+    const key = (postId(art) || '') + '|' + settings.targetLang;
+    const c = cache.get(key) || { tr: new Map() };
+    cache.set(key, c);
+    const miss = todo.filter((el) => !c.tr.has(el.innerText));
+    if (miss.length) {
+      btn.classList.add('busy');
+      try {
+        // 帖子在时间线上被折叠（"显示更多"）：让后台取全文再翻正文那段
+        const post = readPost(art);
+        const truncIdx = post.truncated ? miss.findIndex((el) => el.innerText === post.text) : -1;
+        const r = await XLS.bg('x.translate', { texts: miss.map((el) => el.innerText), langName: targetName(), id: postId(art), truncIdx });
+        if (!r) return;
+        miss.forEach((el, i) => c.tr.set(el.innerText, r.parts[i]));
+        c.via = r.via;
+      } catch (e) {
+        showNote(art, '翻译失败：' + e.message);
+        return;
+      } finally { btn.classList.remove('busy'); }
+    }
+    for (const el of todo) {
+      const tr = c.tr.get(el.innerText);
+      if (!tr) continue;
+      const box = document.createElement('div');
+      box.className = 'xls-tr';
+      box.style.cssText = `color:${getComputedStyle(el).color};font:${getComputedStyle(el).font};white-space:pre-wrap;word-break:break-word;`;
+      box.innerHTML = `<div style="font-size:13px;color:rgb(113,118,123);margin-bottom:2px">译自 ${esc(langLabel(el.getAttribute('lang')))} · ${esc(c.via || '')} · <span class="xls-orig" style="color:rgb(29,155,240);cursor:pointer">显示原文</span></div>`;
+      const body = document.createElement('div');
+      body.textContent = tr;
+      box.appendChild(body);
+      box.addEventListener('click', (e) => { stop(e); if (e.target.classList.contains('xls-orig')) toggleTl(art, btn); });
+      el.style.display = 'none';
+      el.dataset.xlsTr = 'on';
+      el.after(box);
+    }
+    btn.classList.add('on');
+  }
+
+  // ---------- 「析」 ----------
+  function anchorFor(art) {
+    // 底下那排回复、转发、点赞：新版认点赞按钮所在的那一排
+    const like = [...art.querySelectorAll('[data-engagement-action="like"]')].find((b) => b.closest('article') === art);
+    const g = like && like.closest('[role="group"]');
+    if (g && art.contains(g)) return g;
+    const groups = [...art.querySelectorAll('[role="group"]')].filter((g) => g.closest('article') === art);
+    return groups[groups.length - 1] || null;
+  }
+  function showBox(art, html, cls = 'xls-an') {
+    art.querySelector('.' + cls)?.remove();
+    const box = document.createElement('div');
+    box.className = cls;
+    const color = getComputedStyle(art).color;
+    box.style.cssText = `margin:10px 0 4px;padding:12px 14px;border:1px solid rgba(113,118,123,.45);border-radius:14px;color:${color};font:15px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;cursor:auto;user-select:text;`;
+    box.innerHTML = html;
+    box.addEventListener('click', (e) => { stop(e); if (e.target.classList.contains('xls-x')) { box.remove(); if (cls === 'xls-an') { stopRun(art); art.querySelector('xls-xbtns')?.shadowRoot.querySelector('.an')?.classList.remove('on', 'busy'); } } });
+    const at = anchorFor(art);
+    if (at) at.before(box); else art.appendChild(box);
+    return box;
+  }
+  const showNote = (art, msg, ok = false) => showBox(art, `<span style="color:${ok ? 'rgb(113,118,123)' : 'rgb(244,33,46)'}">${esc(msg)}</span> <span class="xls-x" style="cursor:pointer;float:right;color:rgb(113,118,123)">✕</span>`, 'xls-note');
+  // 简单的 Markdown：标题、粗体、列表、段落
+  function md(t) {
+    return esc(t).split('\n').map((l) => {
+      l = l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+      if (/^#{1,6}\s/.test(l)) return `<div style="font-weight:700;margin:8px 0 2px">${l.replace(/^#+\s*/, '')}</div>`;
+      if (/^\s*[-*•]\s/.test(l)) return `<div style="padding-left:1.1em;text-indent:-.8em">• ${l.replace(/^\s*[-*•]\s/, '')}</div>`;
+      return l.trim() ? `<div>${l}</div>` : '<div style="height:6px"></div>';
+    }).join('');
+  }
+  // 正在生成的分析：帖子 → { port, box }；关掉分析框就断开，后台停止生成
+  const running = new Map();
+  const headHtml = (via, more = '') => `<div style="display:flex;justify-content:space-between;font-size:13px;color:rgb(113,118,123);margin-bottom:6px"><span>帖子分析 · ${esc(via)}${more}</span><span class="xls-x" style="cursor:pointer">✕</span></div>`;
+  function stopRun(art) {
+    const r = running.get(art);
+    if (!r) return;
+    running.delete(art);
+    try { r.port.disconnect(); } catch (e) {}
+  }
+  function analyze(art, btn) {
+    const old = art.querySelector('.xls-an');
+    if (old || running.has(art)) { stopRun(art); old?.remove(); btn.classList.remove('on', 'busy'); return; }
+    const key = (postId(art) || '') + '|' + settings.targetLang;
+    const c = cache.get(key) || { tr: new Map() };
+    cache.set(key, c);
+    if (c.an) { showBox(art, headHtml(c.an.via) + md(c.an.text)); btn.classList.add('on'); return; }
+    if (!XLS.alive()) return;
+    // 边生成边显示：后台每出一段字就发过来，框里跟着长
+    let port;
+    try { port = chrome.runtime.connect({ name: 'xls-xanalyze' }); } catch (e) { return; }
+    const box = showBox(art, headHtml('分析中…'));
+    const run = { port, box };
+    running.set(art, run);
+    btn.classList.add('busy', 'on');
+    let via = '', text = '', note = '', timer = 0;
+    const paint = () => {
+      timer = 0;
+      if (!box.isConnected) { if (running.get(art) === run) { stopRun(art); btn.classList.remove('on', 'busy'); } return; }
+      box.innerHTML = headHtml(via || '分析中…', ' · 生成中…') + (note ? `<div style="font-size:13px;color:rgb(113,118,123);margin-bottom:4px">${esc(note)}</div>` : '') + md(text);
+    };
+    const later = () => { if (!timer) timer = setTimeout(paint, 60); };
+    const finish = () => { clearTimeout(timer); timer = 0; if (running.get(art) === run) running.delete(art); btn.classList.remove('busy'); try { port.disconnect(); } catch (e) {} };
+    port.onMessage.addListener((m) => {
+      if (running.get(art) !== run) return;
+      if (m.type === 'start') { via = m.via; text = ''; note = m.after ? `${m.after.replace(/（.*$/, '')}没成功，改用 ${m.via}` : ''; later(); }
+      else if (m.type === 'delta') { text += m.text; later(); }
+      else if (m.type === 'done') {
+        finish();
+        c.an = { text: m.text, via: m.via };
+        if (box.isConnected) box.innerHTML = headHtml(m.via) + md(m.text);
+      } else if (m.type === 'error') {
+        finish();
+        box.remove(); btn.classList.remove('on');
+        showNote(art, '分析失败：' + m.error);
+      }
+    });
+    port.onDisconnect.addListener(() => {
+      if (running.get(art) !== run) return;
+      finish(); box.remove(); btn.classList.remove('on');
+      if (XLS.alive()) showNote(art, '分析中断了，再点一次「析」试试');
+    });
+    port.postMessage({ post: { ...readPost(art), parent: parentPost(art) }, id: postId(art), langName: targetName() });
+  }
+
+  // ---------- 复制 ----------
+  const ICON = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const COPY = ICON('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>');
+  const DONE = ICON('<path d="M5 13l4 4L19 7"/>');
+  const COPY_TIP = '复制这条帖子（作者、时间、链接、全文、引用、图片和视频地址）';
+  async function copyPost(art, btn) {
+    if (btn.classList.contains('busy')) return;
+    const id = postId(art);
+    const a = statusLink(art);
+    const path = a && (a.getAttribute('href').match(/\/[^/]+\/status\/\d+/) || [])[0];
+    btn.classList.add('busy');
+    try {
+      const got = XLS.bg('x.copy', { post: readPost(art), id, url: path ? 'https://x.com' + path : '' });
+      // 先占住剪贴板再等全文：等完再写，浏览器可能已经不认这次点击了
+      const blob = got.then((r) => { if (!r) throw new Error('插件刚更新过，刷新页面再试'); return new Blob([r.text], { type: 'text/plain' }); });
+      blob.catch(() => {});
+      try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]); }
+      catch (e) { await navigator.clipboard.writeText(await (await blob).text()); }
+      const r = await got;
+      btn.innerHTML = DONE; btn.classList.add('on');
+      btn.title = r.full ? '已复制' : '已复制页面上显示的内容（没取到全文）';
+      clearTimeout(btn.xlsTimer);
+      btn.xlsTimer = setTimeout(() => { btn.innerHTML = COPY; btn.classList.remove('on'); btn.title = COPY_TIP; }, 1800);
+      if (!r.full) showNote(art, '已复制，但没取到全文，只有页面上显示的内容');
+      else art.querySelector('.xls-note')?.remove();
+    } catch (e) { showNote(art, '复制失败：' + (e.message || e)); } finally { btn.classList.remove('busy'); }
+  }
+
+  // ---------- 下载 ----------
+  const hasMedia = (art) => !!art.querySelector('img[src^="https://pbs.twimg.com/media/"], img[src*="_video_thumb/"], video');
+  const DL = ICON('<path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M4.5 20h15"/>');
+  const DL_TIP = '下载这条帖子里的图片和视频（原图、最高清）';
+  // 下载过的帖子显示绿色对号（记在浏览器里，刷新、换标签页都还在）；再点还能再下
+  let doneIds = {};
+  function showDl(art, btn) { setDl(btn, !!doneIds[postId(art)], DL_TIP); }
+  function setDl(btn, ok, tip) {
+    if (btn.classList.contains('got') === ok && btn.firstChild) return;
+    btn.classList.toggle('got', ok);
+    btn.innerHTML = ok ? DONE : DL;
+    btn.title = ok ? '已经下载过，再点可以再下一次' : tip;
+    btn.setAttribute('aria-label', btn.title);
+  }
+  const showAllDl = () => {
+    for (const art of allPosts()) {
+      const h = art.querySelector('xls-xbtns');
+      if (h && h.dataset.gen === GEN && h.shadowRoot) showDl(art, h.shadowRoot.querySelector('.dl'));
+    }
+    decorateViewer();
+  };
+  try {
+    chrome.storage.local.get('xDone').then((r) => { doneIds = r.xDone || {}; showAllDl(); }).catch(() => {});
+    chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.xDone) { doneIds = c.xDone.newValue || {}; showAllDl(); } });
+  } catch (e) {}
+
+  // 把一个地址的内容边下边写进文件；没下完就把半个文件删掉
+  async function writeTo(h, url) {
+    try {
+      const r = await fetch(url, { credentials: 'omit' });
+      if (!r.ok) throw new Error('服务器返回 ' + r.status);
+      await r.body.pipeTo(await h.createWritable());
+    } catch (e) { await h.remove?.().catch(() => {}); throw e; }
+  }
+  // 往选好的文件夹里存一个文件，重名就加 (2)
+  async function saveInto(dir, f) {
+    const [, stem, ext] = f.name.match(/^(.*)(\.\w+)$/s) || [0, f.name, ''];
+    let name = f.name;
+    for (let i = 2; i < 200; i++) {
+      try { await dir.getFileHandle(name); } catch (e) { if (e.name === 'NotFoundError') break; throw e; }
+      name = `${stem} (${i})${ext}`;
+    }
+    await writeTo(await dir.getFileHandle(name, { create: true }), f.url);
+  }
+  const GONE = '插件刚更新过，刷新页面再试';
+  async function downloadPost(art, btn) {
+    if (btn.classList.contains('busy')) return;
+    const post = readPost(art), id = postId(art) || '', ask = settings.xDlAsk !== false;
+    const seen = (post.images?.length || 0) + (post.quote?.images?.length || 0);
+    btn.classList.add('busy');
+    art.querySelector('.xls-note')?.remove();
+    let file = null, dir = null; // 选好的保存位置：一个文件的，或一个文件夹
+    try {
+      // 先弹窗再等地址：没人查过的帖子，FxTwitter 要三四秒才回（2026-12-23 实测）；弹窗要的文件名页面上就有
+      const got = XLS.bg('x.media', { post, id });
+      got.catch(() => {});
+      if (ask) {
+        try {
+          if (seen > 1) dir = await window.showDirectoryPicker({ id: 'xls-x-media', mode: 'readwrite', startIn: 'downloads' });
+          else {
+            const q = await XLS.bg('x.media', { post, id, quick: true });
+            if (!q) throw new Error(GONE);
+            file = await window.showSaveFilePicker({ id: 'xls-x-media', startIn: 'downloads', suggestedName: q.files[0]?.name || q.base + '.mp4' });
+          }
+        } catch (e) {
+          if (e.name === 'AbortError') return; // 自己点了取消
+          if (e.message === GONE) throw e;
+          // 窗口弹不出来：照样下，存进「下载」文件夹
+        }
+        if (file || dir) showNote(art, '正在下载…', true);
+      }
+      let r;
+      try { r = await got; if (!r) throw new Error(GONE); } catch (e) { await file?.remove?.().catch(() => {}); throw e; }
+      const miss = r.missed ? `有 ${r.missed} 个视频没取到地址（私密账号、受限的帖子取不到，也可能是 FxTwitter 暂时没回应）` : '';
+      if (!r.files.length) { await file?.remove?.().catch(() => {}); throw new Error(miss || '没找到能下的图片或视频'); }
+      let done = '', rest = r.files;
+      if (file) {
+        await writeTo(file, r.files[0].url);
+        done = `已存好「${file.name}」`;
+        rest = r.files.slice(1); // 页面上只看到一个，取回来却有好几个：其余的存进「下载」
+      } else if (dir) {
+        const bad = [];
+        for (const [i, f] of r.files.entries()) {
+          showNote(art, `正在下载 ${i + 1}/${r.files.length}…`, true);
+          try { await saveInto(dir, f); } catch (e) { bad.push(`第 ${i + 1} 个（${e.message || e}）`); }
+        }
+        if (bad.length) throw new Error(`${r.files.length - bad.length} 个存好了，${bad.length} 个没下成：${bad.join('、')}${miss ? '；' + miss : ''}`);
+        done = `${r.files.length} 个文件已存到「${dir.name}」`;
+        rest = [];
+      }
+      if (rest.length) {
+        // 全部存完由后台打对号（有视频没取到的不打）
+        if (!(await XLS.bg('x.save', { files: rest, marks: miss ? [] : [id] }))) throw new Error(GONE);
+        done = [done, `${file ? '另外 ' : ''}${rest.length} 个文件正在存到「下载」文件夹`].filter(Boolean).join('；');
+      } else if (!miss) await XLS.bg('x.done', { marks: [id] });
+      showNote(art, [done, miss].filter(Boolean).join('；'), !miss);
+    } catch (e) {
+      showNote(art, '下载：' + (e.message || e));
+    } finally { btn.classList.remove('busy'); }
+  }
+
+  // ---------- 看大图、看视频的界面 ----------
+  // 2026-12-23 看的真实页面：网址是 /用户/status/编号/photo|video/第几个，整个界面是 [role=dialog]，左边是图或视频
+  // （一排 [role=listitem]，没在看的带 aria-hidden），底下一排回复、转帖、赞……是不在 article 里的 [role=group]。
+  // 箭头加在这一排最右边，只下正在看的这一个；对号也按这一个记（整条帖子下过的也算）
+  const VCSS = `
+  :host { position: relative; display: flex; flex: none; pointer-events: auto; }
+  button { all: unset; cursor: pointer; width: 48px; height: 48px; border-radius: 999px; display: flex; align-items: center; justify-content: center; color: rgb(231,233,234); }
+  button:hover { color: rgb(29,155,240); background: rgba(29,155,240,.15); }
+  button:focus-visible { outline: 2px solid rgb(29,155,240); }
+  button.got, button.got:hover { color: rgb(0,186,124); }
+  button.got:hover { background: rgba(0,186,124,.15); }
+  button.busy { animation: blink 1s infinite; }
+  svg { width: 22px; height: 22px; }
+  .tip { position: absolute; right: 0; bottom: calc(100% + 4px); width: max-content; max-width: 280px; padding: 7px 10px; border-radius: 8px; z-index: 5; overflow-wrap: anywhere;
+    font: 13px/1.45 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: #fff; background: rgb(55,60,66); pointer-events: none; }
+  .tip[hidden] { display: none; }
+  @keyframes blink { 50% { opacity: .35; } }`;
+  const VIEW_TIP = '下载正在看的这个（图片是原图，视频是最高清）';
+  const mediaKey = (u) => (String(u || '').match(/\/(?:media|amplify_video|ext_tw_video|tweet_video)(?:_thumb)?\/([\w-]+)/) || [])[1] || '';
+  function viewing(dlg) {
+    const at = location.pathname.match(/\/([^/]+)\/status\/(\d+)\/(photo|video)\/(\d+)/);
+    if (!at) return null;
+    const els = [...dlg.querySelectorAll('img[src^="https://pbs.twimg.com/"], video')]
+      .filter((e) => !e.closest('article') && !e.closest('[aria-hidden="true"]') && (e.tagName === 'VIDEO' || mediaKey(e.src)));
+    const el = els.find((e) => e.tagName === 'VIDEO') || els.sort((a, b) => b.clientWidth - a.clientWidth)[0];
+    if (!el) return null;
+    const src = el.tagName === 'VIDEO' ? el.poster : el.src;
+    return { user: at[1], id: at[2], n: Number(at[4]), src, key: mediaKey(src), video: el.tagName === 'VIDEO' || /_thumb\//.test(src) };
+  }
+  function decorateViewer() {
+    if (!settings || settings.xPostTools === false) return;
+    const like = [...document.querySelectorAll('[role="dialog"] [data-engagement-action="like"]')].find((b) => !b.closest('article'));
+    const bar = like?.closest('[role="group"]'), dlg = like?.closest('[role="dialog"]');
+    if (!bar) return;
+    let host = bar.querySelector('xls-xview');
+    if (host && host.dataset.gen !== GEN) { if (!older(host.dataset.gen)) return; host.remove(); host = null; }
+    const cur = viewing(dlg);
+    if (!host) {
+      if (!cur) return;
+      host = document.createElement('xls-xview');
+      host.dataset.gen = GEN;
+      host.attachShadow({ mode: 'open' }).innerHTML = `<style>${VCSS}</style><button class="dl" type="button"></button><div class="tip" role="status" hidden></div>`;
+      const h = host, btn = h.shadowRoot.querySelector('.dl');
+      btn.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) downloadViewing(dlg, h); });
+      btn.addEventListener('pointerenter', () => { const c = viewing(dlg); if (c?.video && XLS.alive()) XLS.bg('x.media', { post: {}, id: c.id }).catch(() => {}); });
+      ['pointerdown', 'mousedown', 'mouseup', 'pointerup'].forEach((t) => h.addEventListener(t, stop));
+      // 左右翻到另一张：对号跟着换
+      const turn = new MutationObserver(() => { if (h.isConnected && XLS.alive()) decorateViewer(); else turn.disconnect(); });
+      turn.observe(dlg, { subtree: true, attributes: true, attributeFilter: ['aria-hidden'] });
+    }
+    if (bar.lastElementChild !== host) bar.append(host);
+    host.hidden = !cur; host.style.display = cur ? '' : 'none';
+    if (cur) setDl(host.shadowRoot.querySelector('.dl'), !!(doneIds['m:' + cur.key] || doneIds[cur.id]), VIEW_TIP);
+  }
+  async function downloadViewing(dlg, host) {
+    const btn = host.shadowRoot.querySelector('.dl'), tip = host.shadowRoot.querySelector('.tip'), cur = viewing(dlg);
+    if (!cur || btn.classList.contains('busy')) return;
+    const say = (t, ms) => { clearTimeout(host.xlsTimer); tip.textContent = t; tip.hidden = !t; if (ms) host.xlsTimer = setTimeout(() => { tip.hidden = true; }, ms); };
+    btn.classList.add('busy'); say('');
+    let file = null;
+    try {
+      const art = allPosts().find((a) => postId(a) === cur.id) || [...dlg.querySelectorAll(POST_SEL)].find((a) => postId(a) === cur.id);
+      const p = art ? readPost(art) : { author: cur.user, text: '' };
+      const post = { author: p.author || cur.user, text: p.text, images: cur.video ? [] : [{ url: cur.src, video: false }] };
+      // 图片的地址页面上就有；视频的要去查，先弹窗，选位置的同时查
+      const got = cur.video ? XLS.bg('x.media', { post, id: cur.id }) : null;
+      got?.catch(() => {});
+      const q = await XLS.bg('x.media', { post, id: cur.id, quick: true });
+      if (!q) throw new Error(GONE);
+      const ext = cur.video ? '.mp4' : (q.files[0]?.name.match(/\.\w+$/) || ['.jpg'])[0];
+      const name = q.base + (cur.n > 1 ? '_' + cur.n : '') + ext;
+      if (settings.xDlAsk !== false) {
+        try { file = await window.showSaveFilePicker({ id: 'xls-x-media', startIn: 'downloads', suggestedName: name }); }
+        catch (e) { if (e.name === 'AbortError') return; } // 自己点了取消；窗口弹不出来就存进「下载」文件夹
+        if (file) say('正在下载…');
+      }
+      let f = q.files[0], marks = ['m:' + cur.key];
+      if (cur.video) {
+        const r = await got.catch(async (e) => { await file?.remove?.().catch(() => {}); throw e; });
+        f = r?.files.find((x) => x.key === cur.key) || (!cur.key && r?.files[cur.n - 1]) || null;
+        // 这条帖子只有这一个，或别的都单独下过了：整条也算下载过
+        if (f && r.files.every((x) => x === f || doneIds['m:' + x.key])) marks.push(cur.id);
+      }
+      if (!f) { await file?.remove?.().catch(() => {}); throw new Error('这个视频没取到地址（私密账号、受限的帖子取不到，也可能是 FxTwitter 暂时没回应）'); }
+      if (file) {
+        await writeTo(file, f.url);
+        await XLS.bg('x.done', { marks });
+        say(`已存好「${file.name}」`, 3000);
+      } else {
+        if (!(await XLS.bg('x.save', { files: [{ url: f.url, name }], marks }))) throw new Error(GONE);
+        say('正在存到「下载」文件夹', 3000);
+      }
+    } catch (e) { say('下载：' + (e.message || e), 8000); } finally { btn.classList.remove('busy'); }
+  }
+
+  // ---------- 按钮 ----------
+  const NARROW = 430;
+  function decorate(art) {
+    if (settings.xPostTools === false) return;
+    // 右上角：Grok 图标（新版 aria-label 是「解释这个帖子」，只能认图标）；没有就放在「…」更多前面
+    const own = (el) => el && el.closest('article') === art;
+    const grokBtn = [...art.querySelectorAll('[data-icon="icon-logo-grok"]')].map((i) => i.closest('button')).find(own) ||
+      [...art.querySelectorAll('button[aria-label*="Grok"]')].find(own);
+    // 新版 Grok 按钮外面包了一层只装它的 span（窄屏时整个藏起来）：按钮放在这层外面
+    const grok = grokBtn && grokBtn.parentElement?.tagName === 'SPAN' && grokBtn.parentElement.children.length === 1 ? grokBtn.parentElement : grokBtn;
+    const caret = [...art.querySelectorAll('[data-testid="caret"], button[data-slot="xds-menu-trigger"][aria-label="更多"], button[data-slot="xds-menu-trigger"][aria-label="More"], button[data-slot="xds-menu-trigger"][aria-label="更多選項"]')].find(own);
+    const ref = grok || caret;
+    if (!ref || !ref.parentElement) return;
+    // 窄的地方（看大图时右边那一栏、很窄的窗口）塞进原来那排会把数字和名字挤得叠在一起：
+    // 单独一行，放在回复、转帖、赞那排下面（2026-12-23 看的真实页面：那一栏里帖子宽 317，平常的时间线宽 566）
+    const row = art.clientWidth && art.clientWidth < NARROW ? [...art.querySelectorAll('[data-engagement-action="like"]')].find(own)?.closest('[role="group"]') : null;
+    const line = row && row.closest('article') === art ? row : null;
+    let host = art.querySelector('xls-xbtns');
+    if (host && host.dataset.gen !== GEN) {
+      if (!older(host.dataset.gen)) return; // 已经有更新的脚本在管这条帖子
+      host.remove(); host = null;
+    }
+    if (host && host.closest('article') !== art) host = null; // 找到的是引用帖里的（不会有）或别处的
+    if (!host) {
+      host = document.createElement('xls-xbtns');
+      const sr = host.attachShadow({ mode: 'open' });
+      host.dataset.gen = GEN;
+      sr.innerHTML = `<style>${CSS}</style><button class="tl" type="button" title="翻译这条帖子">翻</button><button class="cp" type="button" title="${COPY_TIP}" aria-label="复制这条帖子">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="分析这条帖子（背景、要点、立场、要注意的地方）">析</button>`;
+      const tl = sr.querySelector('.tl'), an = sr.querySelector('.an'), cp = sr.querySelector('.cp');
+      // 只认真实的鼠标点击（要花钱）；不让点击穿透到帖子（会打开帖子页）
+      tl.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) toggleTl(art, tl); });
+      cp.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) copyPost(art, cp); });
+      const dl = sr.querySelector('.dl');
+      dl.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) downloadPost(art, dl); });
+      dl.addEventListener('pointerenter', () => { const id = postId(art); if (id && XLS.alive()) XLS.bg('x.media', { post: {}, id }).catch(() => {}); }); // 鼠标移上来就先去取地址
+      an.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) analyze(art, an); });
+      ['pointerdown', 'mousedown', 'mouseup', 'pointerup'].forEach((t) => host.addEventListener(t, stop));
+    }
+    host.toggleAttribute('data-line', !!line);
+    if (line) {
+      if (line.nextElementSibling !== host) line.after(host);
+    } else if (!host.isConnected || host.previousElementSibling?.matches('[role="group"]')) {
+      ref.parentElement.insertBefore(host, ref);
+    } else if (grok && host.nextElementSibling !== grok) {
+      grok.parentElement.insertBefore(host, grok); // 帖子详情页的 Grok 图标比"…"出来得晚：出来了就挪到它左边
+    }
+    const tl = host.shadowRoot.querySelector('.tl');
+    const anyTl = textEls(art).some((el) => needTl(el) || el.dataset.xlsTr === 'on');
+    tl.hidden = !anyTl;
+    const dlb = host.shadowRoot.querySelector('.dl');
+    dlb.hidden = !hasMedia(art);
+    showDl(art, dlb);
+  }
+
+  // ---------- 「改」 ----------
+  // 2026-12-14 看的真实页面：回复框、回复弹窗、主页发帖框都是 <form> 里的 <textarea>，外层或里层有 data-composer；
+  // 「回复」「发帖」是表单里最后一个有文字、没有 aria-label 的按钮（别的图标按钮都有 aria-label）
+  const ECSS = `
+  :host { position: relative; display: inline-flex; align-items: center; flex: none; margin: 0 4px; }
+  button { all: unset; cursor: pointer; font: 600 15px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: rgb(29,155,240);
+    min-width: 32px; height: 32px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
+  button:hover { background: rgba(29,155,240,.12); }
+  button:focus-visible { outline: 2px solid rgb(29,155,240); }
+  button.og { color: rgb(113,118,123); }
+  button.busy { animation: blink 1s infinite; cursor: default; }
+  button[hidden], .tip[hidden] { display: none; }
+  .tip { position: absolute; right: 0; bottom: calc(100% + 6px); width: max-content; max-width: 260px; padding: 7px 10px; border-radius: 8px; z-index: 5;
+    font: 13px/1.45 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: #fff; background: rgb(55,60,66); pointer-events: none; }
+  @keyframes blink { 50% { opacity: .35; } }`;
+  const composerBoxes = (form) => [...form.querySelectorAll('textarea')].filter((t) => t.closest('[data-composer]') || form.querySelector('[data-composer]'));
+  const submitBtn = (form) => [...form.querySelectorAll('button')].filter((b) => !b.getAttribute('aria-label') && b.innerText.trim() && b.offsetWidth).pop();
+  const lastBox = new WeakMap(); // 表单 → 最近点过的输入框（一串帖子时有好几个）
+  const edits = new WeakMap();   // 输入框 → { from: 原文, to: 改好的 }
+  const boxOf = (form) => { const all = composerBoxes(form), l = lastBox.get(form); return all.includes(l) ? l : all[0]; };
+  // 「原」只在框里还是改好的那版时出现：用户又动过字就收起来，免得点了丢掉新改的
+  function syncOg(form) {
+    const h = form.querySelector('xls-xedit'), t = boxOf(form), e = t && edits.get(t);
+    if (h && h.dataset.gen === GEN) h.shadowRoot.querySelector('.og').hidden = !(e && e.to === t.value);
+  }
+  const onFocus = (e) => { const t = e.target, f = t.tagName === 'TEXTAREA' && t.closest('form'); if (f) { lastBox.set(f, t); syncOg(f); } };
+  const onInput = (e) => { const f = e.target.tagName === 'TEXTAREA' && e.target.closest('form'); if (f) syncOg(f); };
+  document.addEventListener('focusin', onFocus, true);
+  document.addEventListener('input', onInput, true);
+
+  // 整段换掉输入框里的字：当成用户输入，X 才认（按钮、字数跟着变），⌘Z 也能撤销
+  function putText(t, text) {
+    t.focus();
+    t.setSelectionRange(0, t.value.length);
+    document.execCommand('insertText', false, text);
+    if (t.value !== text) {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, text);
+      t.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
+    }
+    return t.value === text;
+  }
+  // 正在回复（引用）的帖子：给模型认人名、产品名用
+  // 「改」的参考：回复主帖就只带主帖；回复某条评论就带这条评论和主帖（中间的楼层不带，省 token）
+  // 弹窗里回复：记下点的是哪条帖子的回复按钮。主帖在详情页上就是最上面那条；时间线上认不出，交给后台用 FxTwitter 往上找
+  let lastReply = null;
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest?.('[data-testid="reply"]');
+    const art = b && b.closest('article');
+    if (!art) return;
+    lastReply = { art, at: Date.now() };
+    // 不在帖子详情页（认不出主帖）：让后台先去 FxTwitter 找主帖，说完话点「改」时就不用等
+    const id = postId(art);
+    if (id && !/\/status\/\d+/.test(location.pathname)) XLS.bg('x.ctxWarm', { id }).catch(() => {});
+  }, true);
+  const ctxPost = (art) => {
+    const p = readPost(art);
+    return { id: postId(art) || '', author: p.author, handle: p.handle, text: p.text, truncated: p.truncated, card: p.card,
+      quote: p.quote ? { author: p.quote.author, handle: p.quote.handle, text: p.quote.text || p.quote.other || '', images: p.quote.images || [] } : null,
+      images: p.images || [] };
+  };
+  function replyContext(form, t) {
+    const dlg = form.closest('[role="dialog"]');
+    let art = null;
+    if (dlg) {
+      if (lastReply && lastReply.art.isConnected && Date.now() - lastReply.at < 30 * 60e3) art = lastReply.art;
+      else {
+        // 认不出点的是哪条（比如直接打开了回复链接）：退回到弹窗里最长的那段字
+        const own = new Set(composerBoxes(form).map((x) => x.value.trim()));
+        const els = [...dlg.querySelectorAll('div[dir]')].filter((d) => !d.querySelector('textarea') && !own.has(d.innerText.trim()));
+        const text = els.map((d) => d.innerText.trim()).sort((a, b) => b.length - a.length)[0] || '';
+        return text ? { target: { id: '', author: '', handle: '', text, images: [] }, root: null, onStatus: false } : null;
+      }
+    } else {
+      const id = (location.pathname.match(/\/status\/(\d+)/) || [])[1];
+      art = t.closest('article') || (id && allPosts().find((a) => postId(a) === id));
+    }
+    if (!art) return null;
+    const onStatus = /\/status\/\d+/.test(location.pathname);
+    const first = onStatus ? allPosts()[0] : null;
+    // 详情页上最上面那条就是主帖（上面的楼层 X 会整串显示出来）
+    const root = first && first !== art && (first.compareDocumentPosition(art) & Node.DOCUMENT_POSITION_FOLLOWING) ? ctxPost(first) : null;
+    return { target: ctxPost(art), root, onStatus: onStatus && (!!root || first === art) };
+  }
+  // 「英」按钮：改顺后写成这种语言（设置里选，空就不显示）。按钮上的字、提示里的名字
+  const TO_LANGS = { en: ['英', '英文'], ja: ['日', '日文'], ko: ['韩', '韩文'], 'zh-Hans': ['中', '简体中文'], 'zh-Hant': ['繁', '繁体中文'],
+    es: ['西', '西班牙文'], fr: ['法', '法文'], de: ['德', '德文'], pt: ['葡', '葡萄牙文'], ru: ['俄', '俄文'] };
+  const editTo = () => { const v = settings.xEditTo ?? 'en'; return TO_LANGS[v] ? v : ''; };
+  async function runEdit(form, host, to = '') {
+    const sr = host.shadowRoot, btn = sr.querySelector(to ? '.tr' : '.ed'), tip = sr.querySelector('.tip');
+    const label = to ? `「${TO_LANGS[to][0]}」` : '「改」';
+    const say = (msg) => { tip.textContent = msg; tip.hidden = !msg; clearTimeout(host.xlsTip); if (msg) host.xlsTip = setTimeout(() => { tip.hidden = true; }, 6000); };
+    if (sr.querySelector('.busy')) return; // 「改」「英」同时只跑一个
+    const t = boxOf(form);
+    if (!t) return;
+    const from = t.value;
+    if (!from.trim()) { say(`先写点东西，再点${label}`); return; }
+    say('');
+    btn.classList.add('busy');
+    try {
+      const r = await XLS.bg('x.edit', { text: from, context: replyContext(form, t), to });
+      if (!r) return;
+      if (!t.isConnected) return; // 已经发出去或关掉了
+      if (t.value !== from) { say(`改的时候你又动了字，没有替换。再点一次${label}`); return; }
+      // 长度按 X 的算法（汉字算 2、英文字母算 1）；超过 280 时间线上会折叠
+      const size = !r.max ? '' : r.len > r.max ? `长度 ${r.len}，还超 ${r.len - r.max}，时间线上会被折叠。再点一次${label}，或自己删一点`
+        : r.was > r.max ? `原来 ${r.was}，压到了 ${r.len}（上限 ${r.max}）` : `长度 ${r.len}，上限 ${r.max}`;
+      if (r.text === from.trim()) { say([to ? `已经是通顺的${TO_LANGS[to][1]}，没有要改的` : '已经很顺了，没有要改的', size].filter(Boolean).join('。')); return; }
+      if (!putText(t, r.text)) { say('没能写进输入框，再试一次'); return; }
+      // 连着点「改」再点「英」：「原」换回最早那版
+      const prev = edits.get(t);
+      edits.set(t, { from: prev && prev.to === from ? prev.from : from, to: r.text });
+      syncOg(form);
+      say([r.switched && '首选的线路没成功，这次用的是 ' + r.via, size, r.ref].filter(Boolean).join('。'));
+    } catch (e) { say('没改成：' + (e.message || e)); } finally { btn.classList.remove('busy'); }
+  }
+  // 「英」跟着设置变：换语言就换字，选「不显示」就藏起来
+  function syncTo(host) {
+    const b = host.shadowRoot.querySelector('.tr'), to = editTo();
+    b.hidden = !to;
+    if (to && b.dataset.to !== to) { b.dataset.to = to; b.textContent = TO_LANGS[to][0]; b.title = `改顺后写成地道的${TO_LANGS[to][1]}，换进框里，不会发出去`; }
+  }
+  function decorateComposers() {
+    const on = settings.xEditTool !== false;
+    if (!on) { for (const h of document.querySelectorAll('xls-xedit')) h.remove(); return; }
+    for (const form of new Set([...document.querySelectorAll('form textarea')].map((t) => t.closest('form')))) {
+      if (!composerBoxes(form).length) continue;
+      const ref = submitBtn(form);
+      if (!ref) continue;
+      let host = form.querySelector('xls-xedit');
+      if (host && host.dataset.gen !== GEN) { if (!older(host.dataset.gen)) continue; host.remove(); host = null; }
+      if (!host) {
+        host = document.createElement('xls-xedit');
+        host.dataset.gen = GEN;
+        const sr = host.attachShadow({ mode: 'open' });
+        sr.innerHTML = `<style>${ECSS}</style><button class="og" type="button" title="换回改之前的原文" hidden>原</button><button class="ed" type="button" title="把这段话改顺：改错别字、去口头禅，不会发出去">改</button><button class="tr" type="button" hidden></button><div class="tip" role="status" hidden></div>`;
+        const h = host;
+        sr.querySelector('.ed').addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) runEdit(form, h); });
+        sr.querySelector('.tr').addEventListener('click', (e) => { e.preventDefault(); stop(e); const to = editTo(); if (e.isTrusted && to) runEdit(form, h, to); });
+        sr.querySelector('.og').addEventListener('click', (e) => { e.preventDefault(); stop(e); const t = boxOf(form), x = t && edits.get(t); if (e.isTrusted && x && t.value === x.to) { putText(t, x.from); syncOg(form); } });
+        // 按下时不抢输入框的光标；也不让 X 以为点了帖子
+        host.addEventListener('mousedown', (e) => { e.preventDefault(); stop(e); });
+        ['pointerdown', 'mouseup', 'pointerup'].forEach((n) => host.addEventListener(n, stop));
+      }
+      syncTo(host);
+      if (host.nextElementSibling !== ref) ref.before(host); // X 打字后会在「回复」前面插字数圈和「+」：挪回紧挨「回复」
+    }
+  }
+
+  let pending = false;
+  const scan = () => {
+    pending = false;
+    if (!XLS.alive()) { // 插件被重载：这份脚本作废，拆掉自己的按钮（新脚本会补上）
+      mo.disconnect();
+      document.removeEventListener('focusin', onFocus, true); document.removeEventListener('input', onInput, true);
+      for (const h of document.querySelectorAll('xls-xbtns, xls-xedit, xls-xview')) if (h.dataset.gen === GEN) h.remove();
+      return;
+    }
+    if (!settings) return;
+    for (const art of allPosts()) decorate(art);
+    decorateViewer();
+    decorateComposers();
+  };
+  const mo = new MutationObserver(() => { if (!pending) { pending = true; setTimeout(scan, 250); } });
+  mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['lang'] });
+  setTimeout(scan, 800);
+  window.addEventListener('resize', () => { if (!pending && XLS.alive()) { pending = true; setTimeout(scan, 250); } }); // 窗口变窄变宽：按钮换位置
+})();

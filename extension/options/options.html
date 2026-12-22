@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>实时双语字幕 · 设置</title>
+<link rel="stylesheet" href="../ui/theme.css">
+<link rel="stylesheet" href="options.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <img src="../icons/icon128.png" alt="" width="44" height="44">
+      <div><span class="brand-name">实时双语字幕</span><h1>设置</h1></div>
+    </div>
+    <p class="autosave"><span id="saved">改动自动保存</span></p>
+  </header>
+
+  <div class="layout">
+    <nav class="nav" id="nav" aria-label="设置分类">
+      <button type="button" data-target="keys" class="active"><i data-icon="key"></i><span>API Key</span></button>
+      <button type="button" data-target="video"><i data-icon="film"></i><span>看视频</span></button>
+      <button type="button" data-target="x"><i data-icon="x"></i><span>刷 X</span></button>
+      <div class="nav-sep"></div>
+      <button type="button" data-target="data"><i data-icon="chart"></i><span>用量和字幕</span></button>
+      <button type="button" data-target="adv"><i data-icon="relay"></i><span>高级</span></button>
+    </nav>
+
+    <main class="content">
+      <!-- API Key：只管填 Key，和看现在能用什么 -->
+      <section class="panel active" id="panel-keys">
+        <h2 class="title"><i data-icon="key"></i>API Key</h2>
+        <p class="lead">填一家就能用。只想填一把的话选 Gemini，字幕和 X 帖子它都能做。Key 只存在这台电脑上。</p>
+
+        <div class="ai">
+          <div><div class="lbl">让 AI 帮你配</div><div class="desc">点右边复制一段话，连同你的 Key 发给电脑上的 AI（Claude Code、Codex 这种能改文件的）。它写好以后，你点开插件就生效。</div></div>
+          <button type="button" class="primary" id="aiCopy">复制给 AI 的话</button>
+          <div class="res" id="res-ai" role="status"></div>
+        </div>
+
+        <div class="group">
+          <div class="opt key">
+            <div class="info"><div class="lbl">Gemini<span class="dot" id="dot-gemini"></span></div><div class="desc">听声音、翻文字、X 帖子都能做，有免费额度。绑了付费账号的，到下面「更多 Key 选项」关掉「免费层」。 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">去拿 Key</a></div></div>
+            <div class="ctl"><input id="key-gemini" type="password" autocomplete="off" placeholder="AIza…" aria-label="Gemini Key"><button type="button" class="ghost" data-test="gemini">测试</button></div>
+            <div class="res" id="res-gemini"></div>
+          </div>
+          <div class="opt key">
+            <div class="info"><div class="lbl">OpenAI<span class="dot" id="dot-openai"></span></div><div class="desc">听声音、翻文字、X 帖子都能做。 <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">去拿 Key</a></div></div>
+            <div class="ctl"><input id="key-openai" type="password" autocomplete="off" placeholder="sk-…" aria-label="OpenAI Key"><button type="button" class="ghost" data-test="openai">测试</button></div>
+            <div class="res" id="res-openai"></div>
+          </div>
+          <div class="opt key">
+            <div class="info"><div class="lbl">Claude<span class="dot" id="dot-claude"></span></div><div class="desc">翻文字、X 帖子。听不了声音。 <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">去拿 Key</a></div></div>
+            <div class="ctl"><input id="key-claude" type="password" autocomplete="off" placeholder="sk-ant-…" aria-label="Claude Key"><button type="button" class="ghost" data-test="claude">测试</button></div>
+            <div class="res" id="res-claude"></div>
+          </div>
+          <div class="opt key">
+            <div class="info"><div class="lbl">千问（阿里云百炼）<span class="dot" id="dot-qwen"></span></div><div class="desc">都能做。「同」给回放视频配中文，要用这一家。 <a href="https://bailian.console.aliyun.com/" target="_blank" rel="noopener">去拿 Key</a></div></div>
+            <div class="ctl"><input id="key-qwen" type="password" autocomplete="off" placeholder="sk-…" aria-label="千问（阿里云百炼） Key"><button type="button" class="ghost" data-test="qwen">测试</button></div>
+            <div class="res" id="res-qwen"></div>
+          </div>
+          <div class="opt key compat">
+            <div class="info"><div class="lbl">其他模型<span class="dot" id="dot-compat"></span></div><div class="desc">DeepSeek、Kimi、智谱、豆包这些，选一家填 Key。翻文字、X 帖子能用，听不了声音。<a id="tlKeyUrl" href="#" target="_blank" rel="noopener">去拿 Key</a></div></div>
+            <div class="ctl">
+              <select id="tlPreset" aria-label="选哪一家"></select><input id="tlKey" type="password" autocomplete="off" placeholder="这一家的 Key" aria-label="其他模型 Key">
+              <input id="tlBase" type="text" placeholder="接口地址，例如 https://…/v1" aria-label="接口地址">
+              <input id="tlModel" type="text" list="tlModels" placeholder="模型名，点开选" aria-label="模型名"><datalist id="tlModels"></datalist><button type="button" class="ghost" data-test="compat">测试</button>
+            </div>
+            <div class="res" id="res-compat"></div>
+          </div>
+        </div>
+
+        <h3 class="sub">现在能用什么</h3>
+        <div class="group" id="status"></div>
+
+        <details class="fold" id="moreKeys"><summary>更多 Key 选项<small>Gemini 付费 Key、百炼地域</small></summary>
+          <div class="opt">
+            <div class="info"><div class="lbl">Gemini Key 是免费层</div><div class="desc">在 Google 那边没绑付费账号就开着。绑了的关掉，不然会当成免费的一直先用它。</div></div>
+            <label class="switch"><input id="geminiFreeTier" type="checkbox"><span></span></label>
+          </div>
+          <div class="opt key" id="paidBox">
+            <div class="info"><div class="lbl">Gemini 付费 Key<span class="dot" id="dot-geminiPaid"></span><span class="tag">可不填</span></div><div class="desc">免费额度用完后换它。</div></div>
+            <div class="ctl"><input id="key-geminiPaid" type="password" autocomplete="off" placeholder="AIza…"><button type="button" class="ghost" data-test="geminiPaid">测试</button></div>
+            <div class="res" id="res-geminiPaid"></div>
+          </div>
+          <div class="opt key">
+            <div class="info"><div class="lbl">文字翻译专用 Gemini Key<span class="tag">可不填</span></div><div class="desc">不填就用上面的 Gemini Key。</div></div>
+            <div class="ctl"><input id="tlGeminiKey" type="password" autocomplete="off" placeholder="不填用上面的"><button type="button" class="ghost" data-test="tlgemini">测试</button></div>
+            <div class="res" id="res-tlgemini"></div>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">百炼地域</div><div class="desc">Key 是哪个地域的就选哪个。</div></div>
+            <select id="qwen-region"><option value="cn-beijing">华北2（北京）</option><option value="ap-southeast-1">新加坡</option></select>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">百炼业务空间 ID<span class="tag">可不填</span></div><div class="desc">留空用默认地址。</div></div>
+            <input id="qwen-workspace" type="text" placeholder="留空用默认">
+          </div>
+          <div class="opt key" id="cpaRow" hidden>
+            <div class="info"><div class="lbl">本机 CPA<span class="dot" id="dot-cpa"></span></div><div class="desc">把 ChatGPT、SuperGrok 订阅当接口用，要自己在这台电脑上装 CLIProxyAPI。只给 X 帖子用。</div></div>
+            <div class="ctl"><input id="key-cpa" type="password" autocomplete="off" placeholder="CPA config.yaml 里的 api-keys"><button type="button" class="ghost" data-test="cpa">测试</button></div>
+            <div class="ctl"><input id="cpaBase" type="text" placeholder="http://127.0.0.1:8317/v1"></div>
+            <div class="res" id="res-cpa"></div>
+          </div>
+        </details>
+
+        <h3 class="sub">备份</h3>
+        <div class="group">
+          <div class="opt key">
+            <div class="info"><div class="lbl">Key 备份文件</div><div class="desc">删掉插件会连 Key 一起删。存一份到插件的 <code>extension</code> 文件夹（<code>keys.local.json</code>），重装后自动填回。这个文件别发给别人。<span id="backup-state"></span></div></div>
+            <div class="ctl"><button type="button" class="ghost" id="backupSave">保存到备份文件</button><button type="button" class="ghost" id="backupLoad">从备份文件导入</button><input id="backupFile" type="file" accept=".json,application/json" hidden></div>
+            <div class="res" id="res-backup"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 看视频 -->
+      <section class="panel" id="panel-video">
+        <h2 class="title"><i data-icon="film"></i>看视频</h2>
+        <p class="lead">点视频上的「译」出字幕，再点「同」听中文配音。快捷键 Alt+Shift+Y 翻整个页面的声音。</p>
+        <div class="preview" id="preview" aria-hidden="true">
+          <div class="pv-video"><div class="pv-subs" id="pvSubs"><div class="pv-src">Thank you all for coming tonight.</div><div class="pv-tgt">感谢大家今晚到场。</div></div><div class="pv-bar"></div></div>
+          <div class="pv-cap">预览（视频宽 640 像素时的样子）</div>
+        </div>
+        <div class="group">
+          <div class="opt">
+            <div class="info"><div class="lbl">翻译成</div></div>
+            <select id="targetLang"></select>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">显示内容</div></div>
+            <select id="subtitleMode">
+              <option value="both">原文 + 译文</option>
+              <option value="target">只显示译文</option>
+              <option value="source">只转录（只显示原文）</option>
+            </select>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">字号</div><div class="desc">视频变大，字跟着变大。</div></div>
+            <div class="unit"><input id="fontSize" type="number" min="12" max="48"><span>px</span></div>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">离底部</div><div class="desc">播放器按钮露着的时候。</div></div>
+            <div class="unit"><input id="bottomOffset" type="number" min="0" max="400"><span>px</span></div>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">控制栏收起后</div><div class="desc">字幕往下挪，少挡画面。</div></div>
+            <div class="unit"><input id="bottomOffsetLow" type="number" min="0" max="400"><span>px</span></div>
+          </div>
+        </div>
+
+        <h3 class="sub">又准又省钱</h3>
+        <div class="group">
+          <div class="opt">
+            <div class="info"><div class="lbl">视频自带原文字幕时</div><div class="desc">直接翻字幕，不听声音，最便宜。</div></div>
+            <select id="ownSubs">
+              <option value="all">翻自带字幕（人工、自动都用）</option>
+              <option value="manual">只翻人工字幕</option>
+              <option value="off">不用，总是听声音</option>
+            </select>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">回放视频提前翻译<span class="tag good">推荐</span></div><div class="desc">先听后面几十秒再翻，字幕和说话对得上，还能分清谁在说。要 Gemini Key。</div></div>
+            <label class="switch"><input id="lookahead" type="checkbox"><span></span></label>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">开始前检查硬字幕</div><div class="desc">画面里已经有中文字幕就不翻了。要 Gemini Key。</div></div>
+            <label class="switch"><input id="hardSubCheck" type="checkbox"><span></span></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- 刷 X -->
+      <section class="panel" id="panel-x">
+        <h2 class="title"><i data-icon="x"></i>刷 X</h2>
+        <p class="lead">按钮在每条帖子的右上角，和回复框、发帖框里。</p>
+        <h3 class="sub">看帖子</h3>
+        <div class="group">
+          <div class="opt">
+            <div class="info"><div class="lbl">显示翻译、复制、下载、分析按钮</div><div class="desc">「翻」只在外文帖子上出现。复制和下载不花钱。</div></div>
+            <label class="switch"><input id="xPostTools" type="checkbox"><span></span></label>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">下载时每次问我存到哪里</div><div class="desc">关掉就直接存进「下载」文件夹。存好后箭头变成绿色对号。</div></div>
+            <label class="switch"><input id="xDlAsk" type="checkbox"><span></span></label>
+          </div>
+        </div>
+
+        <h3 class="sub">写回复</h3>
+        <div class="group">
+          <div class="opt">
+            <div class="info"><div class="lbl">显示「改」</div><div class="desc">把随手写的、语音输入的草稿改顺。点「原」换回来。只改字，不会替你发。</div></div>
+            <label class="switch"><input id="xEditTool" type="checkbox"><span></span></label>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">旁边再加一个：写成外文</div><div class="desc">写中文，点一下变成地道的外文。</div></div>
+            <select id="xEditTo"><option value="en">英文「英」</option><option value="ja">日文「日」</option><option value="ko">韩文「韩」</option><option value="zh-Hans">简体中文「中」</option><option value="zh-Hant">繁体中文「繁」</option><option value="es">西班牙文「西」</option><option value="fr">法文「法」</option><option value="de">德文「德」</option><option value="pt">葡萄牙文「葡」</option><option value="ru">俄文「俄」</option><option value="">不显示</option></select>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">去掉 AI 味</div><div class="desc">不用「不是……而是……」这类一看就是 AI 写的句子。</div></div>
+            <label class="switch"><input id="xEditSkill" type="checkbox"><span></span></label>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">控制在 280 以内</div><div class="desc">超过会被 X 折叠。一个汉字算 2。发长文时关掉。</div></div>
+            <label class="switch"><input id="xEditFit" type="checkbox"><span></span></label>
+          </div>
+        </div>
+
+        <h3 class="sub">用哪家模型</h3>
+        <div class="group xgrid">
+          <span class="h">功能</span><span class="h">哪家</span><span class="h">模型</span><span class="h">想多久</span>
+          <div class="lbl">「翻」翻译</div>
+          <select id="xTranslateVia" class="xvia" data-feat="xTranslate" aria-label="翻译用哪家"></select>
+          <select id="xTranslateModelSel" class="xmodel" data-feat="xTranslate" aria-label="翻译用哪个模型"></select>
+          <select id="xTranslateEffortSel" class="xeffort" data-feat="xTranslate" aria-label="翻译想多久"></select>
+          <div class="desc note" id="xTranslateModelNote"></div>
+          <div class="lbl">「析」分析</div>
+          <select id="xAnalyzeVia" class="xvia" data-feat="xAnalyze" aria-label="分析用哪家"></select>
+          <select id="xAnalyzeModelSel" class="xmodel" data-feat="xAnalyze" aria-label="分析用哪个模型"></select>
+          <select id="xAnalyzeEffortSel" class="xeffort" data-feat="xAnalyze" aria-label="分析想多久"></select>
+          <div class="desc note" id="xAnalyzeModelNote"></div>
+          <div class="lbl">「改」「英」</div>
+          <select id="xEditVia" class="xvia" data-feat="xEdit" aria-label="改草稿用哪家"></select>
+          <select id="xEditModelSel" class="xmodel" data-feat="xEdit" aria-label="改草稿用哪个模型"></select>
+          <select id="xEditEffortSel" class="xeffort" data-feat="xEdit" aria-label="改草稿想多久"></select>
+          <div class="desc note" id="xEditModelNote"></div>
+        </div>
+        <p class="foot">选的那家没填 Key 或出错，会自动换别家。<button type="button" class="ghost" id="xModelsRefresh">刷新模型列表</button><span id="xModelsMsg"></span></p>
+      </section>
+
+      <!-- 用量、存下来的字幕 -->
+      <section class="panel" id="panel-data">
+        <h2 class="title"><i data-icon="chart"></i>用量和字幕</h2>
+        <h3 class="sub" style="margin-top:18px">本月用量<span class="count" style="margin-left:8px">估算，以各家账单为准</span></h3>
+        <div class="group table"><table id="usage"><thead><tr><th>服务</th><th>用量</th><th>估算费用</th></tr></thead><tbody></tbody></table></div>
+        <h3 class="sub">存下来的字幕 <span class="count" id="cacheSum">…</span></h3>
+        <p class="desc" style="margin:0 0 12px">翻过的部分存在浏览器本地，再看同一个视频直接用，不花钱。</p>
+        <div class="toolbar">
+          <input id="cacheFilter" type="search" placeholder="按标题或网址筛选">
+          <button type="button" id="export-all" class="ghost">全部导出</button>
+          <button type="button" id="clear-all" class="ghost danger">全部清空</button>
+        </div>
+        <div class="group table"><table id="cache"><thead><tr><th>视频</th><th>语言</th><th>已翻译</th><th>句数</th><th>更新</th><th></th></tr></thead><tbody></tbody></table></div>
+        <p id="cacheMore" class="foot"></p>
+      </section>
+
+      <!-- 高级 -->
+      <section class="panel" id="panel-adv">
+        <h2 class="title"><i data-icon="relay"></i>高级</h2>
+        <p class="lead">不用动也能用。默认按顺序用，免费的在前，用不了就换下一家。想固定用某个模型，或者不想用某一家，在这里改。</p>
+        <div class="group">
+          <div class="opt">
+            <div class="info"><div class="lbl">各把 Key 现在能不能用</div><div class="desc" id="probeState">后台每半天试一次，欠费的、Key 不对的先跳过。</div></div>
+            <button type="button" class="ghost" id="probeNow">重新检查</button>
+          </div>
+          <div class="opt note" id="probeRes" hidden><div class="info"><div class="desc"></div></div></div>
+        </div>
+        <div id="tiers"></div>
+        <div class="group" style="margin-top:12px">
+          <div class="opt">
+            <div class="info"><div class="lbl">直播只看字幕时</div><div class="desc">听写再翻便宜些。开了「同」总是用 ④。</div></div>
+            <select id="liveUse">
+              <option value="listen">用 ③ 实时听写 + 翻文字（推荐）</option>
+              <option value="voice">也用 ④ 同传</option>
+            </select>
+          </div>
+        </div>
+
+        <h3 class="sub">声音和时机</h3>
+        <div class="group">
+          <div class="opt">
+            <div class="info"><div class="lbl">取声音</div><div class="desc">自动：先从视频里取，取不到再用整页声音。</div></div>
+            <select id="audioSource">
+              <option value="auto">自动（推荐）</option>
+              <option value="tab">总是用整页声音</option>
+            </select>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">直播：原文等译文</div><div class="desc">0 是原文马上出。调大，两行一起出，但会慢。</div></div>
+            <div class="unit"><input id="liveTgtWait" type="number" step="0.5" min="0" max="10"><span>秒</span></div>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">回放字幕提前</div><div class="desc">比声音早多少秒出现。</div></div>
+            <div class="unit"><input id="replayLead" type="number" step="0.1" min="-3" max="5"><span>秒</span></div>
+          </div>
+        </div>
+
+        <h3 class="sub">花钱的细节</h3>
+        <div class="group">
+          <div class="opt" id="laModelRow">
+            <div class="info"><div class="lbl">Gemini 翻文字用</div></div>
+            <select id="laTranslateModel">
+              <option value="gemini-3.5-flash-lite">3.5 Flash Lite（快、最便宜）</option>
+              <option value="gemini-3.8-flash">3.8 Flash（译得更好，慢几秒）</option>
+            </select>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">千问翻文字用</div></div>
+            <input id="tlQwenModel" type="text" placeholder="qwen3.8-flash">
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">OpenAI 排在前面用</div><div class="desc">关掉就排到最后。</div></div>
+            <label class="switch"><input id="openaiCredit" type="checkbox"><span></span></label>
+          </div>
+          <div class="opt">
+            <div class="info"><div class="lbl">Gemini 付费 Key 每月先花多少</div><div class="desc">估算花过这个数，就把它排到最后。有每月赠金的填赠金数。</div></div>
+            <div class="unit"><span>$</span><input id="geminiCreditUsd" type="number" min="0" step="1"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<script src="../src/route-core.js"></script>
+<script src="../src/cs/common.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

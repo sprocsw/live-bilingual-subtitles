@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>实时双语字幕</title>
+<link rel="stylesheet" href="../ui/theme.css">
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header>
+  <img src="../icons/icon128.png" alt="" width="36" height="36">
+  <div class="who"><h1>实时双语字幕</h1><p><span id="ver"></span><span class="state" id="state"></span></p></div>
+  <button class="gear" id="openAll" type="button" title="全部设置" aria-label="全部设置"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
+</header>
+
+<main>
+  <section class="hero" id="setup" hidden>
+    <h2>先填一把 Key</h2>
+    <p>Gemini、OpenAI、Claude、千问，或 DeepSeek 这类，填一家就能用。</p>
+    <button class="go" id="toKeys" type="button">去填 Key</button>
+  </section>
+
+  <section class="hero" id="page">
+    <h2 id="pageTitle">这个页面</h2>
+    <p id="pageDesc">正在看这个页面上有没有视频…</p>
+    <button class="go" id="run" type="button" disabled>翻译这个视频</button>
+    <button class="alt" id="tabAudio" type="button" hidden>没反应？改用整页声音</button>
+  </section>
+
+  <section class="rows">
+    <div class="row"><label for="targetLang">翻译成</label><select id="targetLang"></select></div>
+    <div class="row"><span id="modeLbl">字幕显示</span>
+      <div class="seg" id="mode" role="radiogroup" aria-labelledby="modeLbl">
+        <button type="button" role="radio" data-v="both">双语</button><button type="button" role="radio" data-v="target">译文</button><button type="button" role="radio" data-v="source">原文</button>
+      </div></div>
+    <div class="row"><label for="xPostTools">X 帖子按钮<small>翻译、复制、下载、分析</small></label><span class="switch"><input id="xPostTools" type="checkbox" role="switch"><i></i></span></div>
+    <div class="row"><label for="xEditTool">X 写回复时帮忙<small>改顺，或写成外文</small></label><span class="switch"><input id="xEditTool" type="checkbox" role="switch"><i></i></span></div>
+  </section>
+</main>
+
+<footer>
+  <button type="button" data-go="keys">API Key</button><button type="button" data-go="video">看视频</button><button type="button" data-go="x">刷 X</button>
+</footer>
+<script src="../src/route-core.js"></script>
+<script src="../src/cs/common.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

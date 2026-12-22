@@ -1,0 +1,1 @@
+globalThis.XLS = globalThis.XLS || {};

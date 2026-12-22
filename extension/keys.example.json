@@ -1,0 +1,7 @@
+{
+  "_说明": "照这个格式另存成 keys.local.json（同一个文件夹）。有哪家填哪家，没有的留空。填好后点一下浏览器右上角的插件图标就生效。",
+  "geminiFreeTier": true,
+  "keys": { "gemini": "", "openai": "", "claude": "", "qwen": "" },
+  "qwen": { "region": "cn-beijing", "workspaceId": "" },
+  "tlCompat": { "base": "https://api.deepseek.com", "model": "deepseek-flash", "key": "" }
+}

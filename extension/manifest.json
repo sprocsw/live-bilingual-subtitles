@@ -1,0 +1,102 @@
+{
+  "manifest_version": 3,
+  "name": "实时双语字幕",
+  "version": "0.5.1",
+  "minimum_chrome_version": "116",
+  "description": "给网页上的视频和直播加双语字幕（上原文、下译文）。回放视频提前转写翻译，字幕和说话同步、能分说话人；直播实时同传；翻过的自动缓存不再花钱。",
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "declarativeNetRequest",
+    "tabCapture",
+    "offscreen",
+    "scripting",
+    "downloads"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "https://api.openai.com/*",
+    "wss://api.openai.com/*",
+    "https://*.aliyuncs.com/*",
+    "wss://*.aliyuncs.com/*",
+    "https://generativelanguage.googleapis.com/*",
+    "wss://generativelanguage.googleapis.com/*",
+    "ws://localhost/*"
+  ],
+  "background": {
+    "service_worker": "src/sw.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/page/mse-tap.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/route-core.js",
+        "src/cs/common.js",
+        "src/cs/audio.js",
+        "src/cs/segmenter.js",
+        "src/cs/providers.js",
+        "src/cs/lines.js",
+        "src/cs/presenter.js",
+        "src/cs/overlay.js",
+        "src/cs/prefetch.js",
+        "src/cs/captions.js",
+        "src/cs/dubber.js",
+        "src/cs/session.js",
+        "src/cs/content.js",
+        "src/cs/xposts.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_about_blank": false
+    }
+  ],
+  "options_page": "options/options.html",
+  "action": {
+    "default_title": "实时双语字幕",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "commands": {
+    "toggle-tab-audio": {
+      "suggested_key": {
+        "default": "Alt+Shift+Y"
+      },
+      "description": "开始/停止整页取声音翻译"
+    }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "src/pcm-worklet.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
+}

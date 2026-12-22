@@ -1,0 +1,1572 @@
+import './route-core.js'; // 设置 globalThis.XLSRoute
+import { toSentences, secOf } from './la-core.js';
+import { copyText } from './x-copy.js';
+import { mediaPlan, mediaUrlOk } from './x-media.js';
+import { editPrompt, shortenPrompt, cleanEdit, xLen, X_MAX, EDIT_LANGS } from './x-edit.js';
+// 后台：字幕缓存（IndexedDB）、用量统计、给 WebSocket 握手加鉴权头（declarativeNetRequest）
+
+// ---------------- IndexedDB ----------------
+let dbp = null;
+function db() {
+  if (!dbp) {
+    dbp = new Promise((resolve, reject) => {
+      const req = indexedDB.open('xls', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('tracks', { keyPath: 'key' });
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => { dbp = null; reject(req.error); };
+    });
+  }
+  return dbp;
+}
+async function tx(mode, fn) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const t = d.transaction('tracks', mode);
+    const store = t.objectStore('tracks');
+    let result;
+    Promise.resolve(fn(store, (r) => { result = r; })).catch(reject);
+    t.oncomplete = () => resolve(result);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error || new Error('IndexedDB 事务中止'));
+  });
+}
+const reqP = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+
+async function getTrack(key) { return tx('readonly', async (s, set) => set(await reqP(s.get(key)))); }
+
+// 同一条记录的写入排队执行，避免并发覆盖
+const locks = new Map();
+function withLock(key, fn) {
+  const prev = locks.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  locks.set(key, next.catch(() => {}));
+  return next;
+}
+
+function upsert(key, info, mutate) {
+  return withLock(key, () => tx('readwrite', async (s) => {
+    const now = Date.now();
+    let rec = await reqP(s.get(key));
+    if (!rec) rec = { key, createdAt: now, src: [], tgt: [], covered: [] };
+    Object.assign(rec, info || {}, { updatedAt: now });
+    mutate(rec);
+    s.put(rec);
+  }));
+}
+
+function mergeRanges(ranges) {
+  const rs = ranges.filter((r) => r[1] > r[0]).sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (const r of rs) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1] + 0.5) last[1] = Math.max(last[1], r[1]);
+    else out.push([r[0], r[1]]);
+  }
+  return out;
+}
+
+// ---------------- 鉴权头 ----------------
+// 每次握手单独一条规则：只匹配这一个地址、这一个标签页的 websocket 请求；握手结束立即删除。
+// （插件自己页面发出的 WebSocket 不会被 declarativeNetRequest 改写，所以握手只能在内容脚本里做）
+const ALLOWED_HOSTS = {
+  openai: (h) => h === 'api.openai.com',
+  qwen: (h) => h === 'dashscope.aliyuncs.com' || h === 'dashscope-intl.aliyuncs.com' || /^[\w-]+\.(cn-beijing|ap-southeast-1)\.maas\.aliyuncs\.com$/.test(h),
+};
+let ruleSeq = Math.floor(Math.random() * 1e8) + 1;
+const ruleTabs = new Map(); // ruleId → tabId
+
+async function arm(tabId, provider, url, dev) {
+  const { settings } = await chrome.storage.local.get('settings');
+  provider = { 'qwen-asr': 'qwen', 'openai-asr': 'openai' }[provider] || provider; // 实时听写和同传用同一家的同一把 Key
+  const key = settings?.keys?.[provider];
+  if (!key) throw new Error('没有填 ' + provider + ' 的 API Key');
+  const u = new URL(url);
+  const devOk = !!settings?.devEndpoints?.[provider] && u.hostname === 'localhost';
+  if (!devOk && (u.protocol !== 'wss:' || !ALLOWED_HOSTS[provider]?.(u.hostname))) throw new Error('不允许的服务地址：' + u.host);
+  const id = ruleSeq++;
+  await chrome.declarativeNetRequest.updateSessionRules({
+    addRules: [{
+      id, priority: 1,
+      action: { type: 'modifyHeaders', requestHeaders: [{ header: 'Authorization', operation: 'set', value: 'Bearer ' + key }] },
+      condition: { urlFilter: '|' + url.replace(/[*^|]/g, ''), resourceTypes: ['websocket'], tabIds: [tabId] },
+    }],
+  });
+  ruleTabs.set(id, tabId);
+  setTimeout(() => disarm(id).catch(() => {}), 20000); // 保险：最多留 20 秒
+  return { id };
+}
+async function disarm(id) {
+  ruleTabs.delete(id);
+  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [id] });
+}
+chrome.tabs.onRemoved.addListener((tabId) => {
+  for (const [id, t] of ruleTabs) if (t === tabId) disarm(id).catch(() => {});
+});
+// 设置升级（插件重载/更新时跑一次）：v2 = 文字翻译改成接力；实时同传恢复"省钱自动换"（12-07 测千问时临时关过）
+async function migrateSettings() {
+  const { settings, settingsRev = 0 } = await chrome.storage.local.get(['settings', 'settingsRev']);
+  if (!settings || settingsRev >= 4) return;
+  if (settingsRev < 3) toTiers(settings, settingsRev);
+  // rev 4（12-23）：去掉 22codex，把它的 Key、模型、固定选择都清掉
+  if (settings.keys) delete settings.keys.relay22;
+  delete settings.tlRelayModel;
+  const tx4 = settings.tiers?.text;
+  if (tx4) { tx4.off = (tx4.off || []).filter((x) => x !== 'relay22'); if (tx4.pick === 'relay22') Object.assign(tx4, { mode: 'auto', pick: '' }); }
+  await chrome.storage.local.set({ settings, settingsRev: 4 });
+}
+function toTiers(settings, settingsRev) {
+  if (settingsRev < 2) {
+    if (settings.tlChannel !== 'compat') settings.tlChannel = 'auto';
+    settings.routeMode = 'auto';
+  }
+  // rev 3（12-15）：模型分成四档，各档自己选"省钱自动换"还是"固定用哪个"
+  const R = self.XLSRoute, t = R.DEFAULT_TIERS();
+  const free = settings.geminiFreeTier !== false;
+  if (settings.routeMode === 'fixed') {
+    // 以前固定用哪家同传：同传那档固定用它；直播只看字幕那档也固定用同一家的实时听写（OpenAI、千问、Gemini 都有）
+    const gid = free && settings.keys?.gemini ? 'gemini-free' : 'gemini-paid';
+    const pick = { gemini: gid, qwen: 'qwen', openai: 'openai' }[settings.provider] || '';
+    if (pick) { t.voice = { mode: 'fixed', pick, off: [] }; t.live = { mode: 'fixed', pick, off: [] }; }
+  }
+  if (settings.tlChannel === 'compat') t.text = { mode: 'fixed', pick: 'compat', off: [] };
+  else if (settings.tlChannel === 'gemini') t.text = { mode: 'fixed', pick: free && settings.keys?.gemini && !settings.tlGeminiKey ? 'gemini-free' : 'gemini-credit', off: [] };
+  settings.tiers = t;
+  settings.tlChannel = 'auto';
+  settings.routeMode = 'auto';
+}
+self.migrateSettings = migrateSettings; // 测试用
+self.xlsXRun = (...a) => xRun(...a); // 测试用：直接问 X 那几家模型
+// 本机 Key 文件（extension/keys.local.json，已忽略，网页读不到）：卸载重装后存储被清空，装上或重新加载插件时自动填回。
+// 只填设置里还空着的 Key，设置页手动填过的不覆盖。格式见 README「Key 丢了怎么办」。
+const KEY_NAMES = ['gemini', 'geminiPaid', 'openai', 'qwen', 'claude', 'cpa'];
+async function importLocalKeys() {
+  let file, n = 0;
+  try {
+    const r = await fetch(chrome.runtime.getURL('keys.local.json'), { cache: 'no-store' });
+    if (!r.ok) return;
+    file = await r.json();
+  } catch { return; } // 没有这个文件就什么都不做
+  const { settings: old } = await chrome.storage.local.get('settings');
+  const settings = old ? structuredClone(old) : {};
+  const keys = { ...(settings.keys || {}) };
+  let changed = false;
+  for (const [name, val] of Object.entries(file.keys || {})) {
+    if (KEY_NAMES.includes(name) && typeof val === 'string' && val.trim() && !keys[name]) { keys[name] = val.trim(); changed = true; n++; }
+  }
+  if (typeof file.tlGeminiKey === 'string' && file.tlGeminiKey.trim() && !settings.tlGeminiKey) { settings.tlGeminiKey = file.tlGeminiKey.trim(); changed = true; }
+  if (file.tlCompat?.key && !settings.tlCompat?.key) { settings.tlCompat = { base: '', model: '', ...file.tlCompat }; changed = true; n++; }
+  if (!changed) return;
+  if (typeof file.geminiFreeTier === 'boolean' && !settings.keys?.gemini && keys.gemini) settings.geminiFreeTier = file.geminiFreeTier;
+  if (file.qwen?.region && !settings.keys?.qwen && keys.qwen) settings.qwen = { region: file.qwen.region, workspaceId: file.qwen.workspaceId || '' };
+  settings.keys = keys;
+  await chrome.storage.local.set(old ? { settings } : { settings, settingsRev: 4 });
+  return n;
+}
+self.importLocalKeys = importLocalKeys; // 测试用
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason === 'update') { chrome.storage.local.remove(['dubVoices', 'dubWho']).catch(() => {}); await migrateSettings().catch(() => {}); } // 旧版「同」复刻音色、整人判断的记录，不再用
+  if (reason === 'update' || reason === 'install') reinjectX();
+  // 第一次装、又没有 Key 文件：直接打开填 Key 的页面，不用自己找
+  if (reason === 'install' && !(await fetch(chrome.runtime.getURL('keys.local.json')).then((r) => r.ok, () => false))) chrome.tabs.create({ url: chrome.runtime.getURL('options/options.html#keys') }).catch(() => {});
+  importLocalKeys().catch(() => {});
+});
+chrome.runtime.onStartup.addListener(() => { importLocalKeys().catch(() => {}); });
+// 插件装好或重载后，已经打开的 X 页面里旧脚本失效了：把「翻」「析」「改」的脚本补进去，不用刷新页面
+// （视频字幕那部分不补：要刷新页面才接手，见 e2e-reload）
+async function reinjectX() {
+  const tabs = await chrome.tabs.query({ url: ['https://x.com/*', 'https://*.x.com/*', 'https://twitter.com/*', 'https://*.twitter.com/*', 'http://localhost/xmock*'] }).catch(() => []);
+  for (const t of tabs) {
+    const target = { tabId: t.id };
+    try {
+      await chrome.scripting.executeScript({ target, func: () => { globalThis.XLS = undefined; } }); // 用新的命名空间，不沿用旧脚本的
+      await chrome.scripting.executeScript({ target, files: ['src/route-core.js', 'src/cs/common.js', 'src/cs/xposts.js'] });
+    } catch (e) {}
+  }
+}
+self.xlsReinjectX = reinjectX; // 测试用（真插件重载在测试浏览器里回不来）
+// 后台重启后，清掉上次可能遗留的规则
+chrome.declarativeNetRequest.getSessionRules().then((rs) => {
+  if (rs.length) chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: rs.map((r) => r.id) });
+}).catch(() => {});
+
+// ---------------- 用量 ----------------
+function addUsage(provider, sec) {
+  return withLock('__usage', async () => {
+    const month = new Date().toISOString().slice(0, 7);
+    const { usage = {} } = await chrome.storage.local.get('usage');
+    usage[month] = usage[month] || {};
+    usage[month][provider] = (usage[month][provider] || 0) + sec;
+    await chrome.storage.local.set({ usage });
+  });
+}
+
+// ---------------- 预读：普通（非实时）接口转写 + 翻译 ----------------
+// 回放视频：内容脚本把播放位置前面一段音频（WAV）送过来，这里转写（带每个词的时间和说话人）、按句切开、再翻译
+const GAPI = 'https://generativelanguage.googleapis.com/v1beta/';
+// use = 'tl'：文字翻译，可以单独填一把 Key（比如带赠金的项目），没填就用上面的 Gemini Key
+// 上面的 Key 是免费层、又填了付费 Key 时：先用免费层，额度用完（429）自动换付费 Key，并记下来 30 分钟内先用付费的
+const QUOTA_RE = /quota|RESOURCE_EXHAUSTED|rate.?limit|too many requests|\b429\b|exceeded/i;
+// ---------------- 四档模型的"哪家坏了"记录（route-core.js 定规则）----------------
+const RT = self.XLSRoute;
+async function healthGet() { return (await chrome.storage.local.get('routeHealth')).routeHealth || {}; }
+// 记一笔：tier 档里的 cid 候选出错了。Key 本身的问题（不对、欠费）记在 Key 上，各档一起避开
+async function markBad(tier, cid, msg, status, settings) {
+  const c = RT.cand(tier, cid);
+  if (!c) return null;
+  if (!settings) ({ settings } = await chrome.storage.local.get('settings'));
+  const { slot, entry } = RT.badEntry(tier, c, msg, status, settings);
+  return withLock('__health', async () => {
+    const h = await healthGet();
+    h[slot] = entry;
+    await chrome.storage.local.set({ routeHealth: h });
+    return entry;
+  });
+}
+// 用成功了：这一档这个候选、以及它那把 Key 上的旧记录都清掉
+async function markGood(tier, cid) {
+  const c = RT.cand(tier, cid);
+  if (!c) return;
+  const h = await healthGet();
+  if (!h[tier + ':' + cid] && !h['cred:' + c.cred]) return;
+  await withLock('__health', async () => {
+    const h2 = await healthGet();
+    delete h2[tier + ':' + cid]; delete h2['cred:' + c.cred];
+    await chrome.storage.local.set({ routeHealth: h2 });
+  });
+}
+
+async function geminiKey(use) {
+  const { settings } = await chrome.storage.local.get('settings');
+  const free = settings?.geminiFreeTier !== false;
+  let keys, ids = [];
+  if (use === 'tl' && settings?.tlGeminiKey) keys = [settings.tlGeminiKey];
+  else {
+    // 按「回放」那一档的顺序（免费层坏了排后面；固定用哪个就只用哪个）
+    const list = RT.list('replay', settings, await healthGet());
+    keys = list.map((r) => r.key); ids = list.map((r) => r.id);
+  }
+  if (!keys.length) throw new Error(use === 'tl' ? '文字翻译要用 Gemini API Key（设置页）' : '回放提前听写要用 Gemini Key（设置页）');
+  // 测试用的仿真地址只允许本机（不然 Key 可能被发到别的地方）
+  const dev = settings?.devEndpoints?.gapi;
+  const devOk = dev && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(dev);
+  return { key: keys[0], alt: keys[1], id: ids[0], altId: ids[1], freeKey: free ? settings?.keys?.gemini : null, base: devOk ? dev : GAPI, settings };
+}
+async function gpost(path, body, g) {
+  try { return await gpostOnce(path, body, g); } catch (e) {
+    // 额度用完（429），或者免费层不让用这个模型（403 / 提示要开结算）：换另一把 Key 再试
+    if (!g.alt || !(e.status === 429 || e.status === 403 || QUOTA_RE.test(e.message) || /billing|free tier|paid tier|not available/i.test(e.message))) throw e;
+    if (g.id) await markBad('replay', g.id, e.message, e.status, g.settings).catch(() => {});
+    const { key, alt, id } = g;
+    g.key = alt; g.alt = null; g.id = g.altId; g.altId = null; // 这次请求之后的调用也直接用另一把
+    try { return await gpostOnce(path, body, g); } catch (e2) { g.key = key; g.id = id; throw e2; }
+  }
+}
+async function coolDown(id, ms = 30 * 60 * 1000) {
+  return withLock('__cool', async () => {
+    const { routeCool = {} } = await chrome.storage.local.get('routeCool');
+    routeCool[id] = Date.now() + ms;
+    await chrome.storage.local.set({ routeCool });
+  });
+}
+async function gpostOnce(path, body, { key, base, timeout = 90000 }) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeout);
+  let r, txt;
+  try {
+    r = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key }, body: JSON.stringify(body), signal: ac.signal });
+    txt = await r.text();
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? `请求超时（${Math.round(timeout / 1000)} 秒）` : '网络错误：' + e.message);
+  } finally { clearTimeout(timer); }
+  let d = null;
+  try { d = JSON.parse(txt); } catch (e) {}
+  if (!r.ok || (d && d.error)) {
+    const msg = (d && d.error && (d.error.message || d.error.status)) || txt.slice(0, 200) || ('HTTP ' + r.status);
+    const err = new Error(msg);
+    err.status = r.status;
+    throw err;
+  }
+  return d;
+}
+const laOld = new Set(); // 用不了 Transcribe 1 的 Key（本次后台运行期间）
+async function laProcess({ wav, langName, context = [], keepFrom = 0 }) {
+  const g = await geminiKey();
+  // Gemini Transcribe 1（12-10 出的，比 3.5 便宜一半、多人说话分得更准）；这把 Key 用不了它就退回 3.5，记住不再试
+  const want = g.settings?.laTranscribeModel || (laOld.has(g.key) ? 'gemini-3.5-transcribe' : 'gemini-transcribe-1');
+  const req = (model) => gpost('interactions', {
+    model, store: false, stream: false,
+    generation_config: { transcription_config: { mode: { type: 'verbatim', diarization_mode: 'speaker', timestamp_granularities: ['word'] } } },
+    input: [{ type: 'user_input', content: [{ type: 'audio', mime_type: 'audio/wav', data: wav }] }],
+  }, g);
+  let d;
+  try { d = await req(want); } catch (e) {
+    if (want !== 'gemini-transcribe-1' || !(e.status === 404 || /not found|not supported|unknown model|invalid.*model/i.test(e.message))) {
+      if (g.id) markBad('replay', g.id, e.message, e.status, g.settings).catch(() => {});
+      throw e;
+    }
+    laOld.add(g.key);
+    d = await req('gemini-3.5-transcribe');
+  }
+  if (g.id) markGood('replay', g.id).catch(() => {});
+  if (d.status && d.status !== 'completed') throw new Error('转写没有完成：' + d.status);
+  const parts = (d.steps || []).flatMap((x) => x.content || []).filter((c) => c.type === 'text');
+  // 有好几块文字时拼起来（注解的位置是按各自的文字算的，按文字找，不依赖位置）
+  const text = parts.map((c) => c.text || '').join(' ');
+  const ann = parts.flatMap((c) => c.annotations || []).filter((a) => !a.type || a.type === 'word_info');
+  if (text.trim() && !ann.length) throw new Error('转写结果没有时间戳');
+  // 和上一段重叠部分（keepFrom 之前）的词只用来对齐说话人，不再出字幕
+  const ovl = ann.filter((a) => secOf(a.start_offset) < keepFrom - 0.05).map((a) => ({ s: secOf(a.start_offset), e: secOf(a.end_offset), spk: a.speaker || '' }));
+  const sents = toSentences(text, ann, keepFrom - 0.05);
+  const audioTok = d.usage?.total_input_tokens || 0;
+  if (!sents.length) return { sents, ovl, usage: { audioTok } };
+  const { tr, tok, via, cid, switched, why } = await translateSents(sents, langName, context, g.settings);
+  sents.forEach((x, i) => { x.tr = tr[i]; });
+  return { sents, ovl, usage: { audioTok, textTok: tok }, via, cid, switched, why };
+}
+
+// ---------------- 文字翻译（预读和自带字幕共用）：按设置走 Gemini 或任意 OpenAI 兼容接口 ----------------
+function tlPrompt(sents, langName, context) {
+  return `你是字幕组翻译。把下面按时间顺序排列的视频台词逐句翻译成${langName}字幕：口语、简洁、自然，符合${langName}的说话习惯，专有名词按通行译法。` +
+    `每句单独翻译，不合并、不拆分，输出数量必须和输入一致（${sents.length} 句）。已经是${langName}的句子原样输出。` +
+    `有的句子只是半句话（话没说完就断开了），也只翻这半句的意思，不要把后一句的内容挪到前一句里（字幕要和说话同步）。` +
+    (context.length ? `\n前文（只供参考，不用翻译）：\n${context.map((c) => c.t + ' → ' + c.tr).join('\n')}` : '') +
+    `\n要翻译的台词（JSON 数组）：\n${JSON.stringify(sents.map((x) => x.t))}`;
+}
+// 「其他模型」：OpenAI 兼容接口（DeepSeek、Kimi、智谱、豆包……）：地址只允许 https（本机测试可以 http://127.0.0.1 / localhost）
+function compatCfg(settings) {
+  const c = settings?.tlCompat || {};
+  const base = String(c.base || '').trim().replace(/\/+$/, '');
+  if (!base || !c.key || !c.model) throw new Error('「其他模型」的地址、Key、模型没填全（设置页「API Key」）');
+  if (!/^https:\/\//.test(base) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(base)) throw new Error('「其他模型」的地址要用 https://');
+  return { base, key: c.key, model: c.model, extra: RT.compatExtra(base), loose: true }; // loose：参数不认（400）就只留模型和正文再试
+}
+async function compatPost(cfg, body) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 90000);
+  let r, txt;
+  try {
+    r = await fetch(cfg.base + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key }, body: JSON.stringify(body), signal: ac.signal });
+    txt = await r.text();
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? '翻译接口超时（90 秒）' : '翻译接口网络错误：' + e.message);
+  } finally { clearTimeout(timer); }
+  let d = null;
+  try { d = JSON.parse(txt); } catch (e) {}
+  if (!r.ok || (d && d.error)) {
+    const msg = (d && d.error && [d.error.code, d.error.message].filter((x) => x && typeof x === 'string').join('：')) || txt.slice(0, 200) || ('HTTP ' + r.status); // 带上代码：千问欠费只有 code 是 Arrearage
+    const err = new Error('翻译接口：' + msg);
+    err.status = r.status;
+    throw err;
+  }
+  return d;
+}
+// 从模型回复里取出译文数组（有的接口会包一层 {"t": [...]} 或加 ```json）
+function pickArray(text) {
+  const s = noThink(String(text || '')).replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '');
+  let j = null;
+  try { j = JSON.parse(s); } catch (e) {
+    const m = s.match(/\[[\s\S]*\]/);
+    if (m) { try { j = JSON.parse(m[0]); } catch (e2) {} }
+  }
+  if (Array.isArray(j)) return j;
+  if (j && typeof j === 'object') { const a = Object.values(j).find(Array.isArray); if (a) return a; }
+  return [];
+}
+// ---------------- 文字翻译接力：免费 → 赠金 → 便宜的 → 常规付费 ----------------
+// tlChannel = auto 时按这个顺序，额度用完 / 欠费 / 出错就换下一家；额度类错误记 30 分钟，期间排到最后
+// Gemini 的赠金 Key 赠金扣完会自动扣预付款（没有开关、查不到赠金余额），所以按本月估算花费封顶：超过就挪到最后
+// 千问文字模型（OpenAI 兼容接口）：北京 / 新加坡
+const qwenTextBase = (settings) => devUrl(settings, 'qwenText') || (settings.qwen?.region === 'ap-southeast-1' ? 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' : 'https://dashscope.aliyuncs.com/compatible-mode/v1');
+const CLAUDE_API = 'https://api.anthropic.com/v1/messages';
+const OPENAI_API = 'https://api.openai.com/v1';
+const TL_NAMES = { 'gemini-free': 'Gemini 免费层', openai: 'OpenAI（gpt-6-luna）', 'openai-paid': 'OpenAI', 'gemini-credit': 'Gemini 付费 Key', claude: 'Claude（Sonnet）', qwen: '千问（qwen3.8-flash）', compat: '其他模型', 'gemini-over': 'Gemini 付费 Key' };
+const TL_COOL_RE = /quota|RESOURCE_EXHAUSTED|rate.?limit|too many requests|exceeded|insufficient|credit balance|billing|余额|额度|欠费|Arrearage/i;
+const devUrl = (settings, name) => { const d = settings?.devEndpoints?.[name]; return d && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(d) ? d.replace(/\/+$/, '') : null; };
+// 本月 Gemini 付费 Key 估计花了多少美元：实时同传按每分钟 $0.037，文字翻译按每百万 token $0.5（偏高估，宁可早点换）
+function geminiPaidSpent(u = {}) {
+  return (u.gemini || 0) / 60 * 0.037 + (u['gemini-asr'] || 0) / 60 * 0.0064 + ((u['tl:gemini-credit'] || 0) + (u['tl:gemini-over'] || 0)) * 0.5e-6;
+}
+async function tlRoutes(settings) {
+  const cfg = RT.tierCfg(settings, 'text');
+  // 旧设置（没升级过的）：只用自定义接口 / 只用 Gemini
+  const ch = cfg.mode === 'fixed' ? 'auto' : settings?.tlChannel || 'auto';
+  if (ch === 'compat') return [{ id: 'compat', kind: 'compat', cfg: compatCfg(settings) }];
+  if (ch !== 'auto') return [{ id: 'gemini', kind: 'gemini', g: await geminiKey('tl') }];
+  const { usage = {} } = await chrome.storage.local.get(['usage']);
+  const health = await healthGet();
+  const k = settings.keys || {}, free = settings.geminiFreeTier !== false;
+  const gbase = devUrl(settings, 'gapi') ? settings.devEndpoints.gapi : GAPI;
+  const gem = (key) => ({ key, alt: null, freeKey: null, base: gbase, settings });
+  const creditKey = settings.tlGeminiKey || (free ? k.geminiPaid : k.gemini);
+  const over = geminiPaidSpent(usage[new Date().toISOString().slice(0, 7)]) >= (settings.geminiCreditUsd ?? 8);
+  const list = [];
+  if (free && k.gemini && k.gemini !== creditKey) list.push({ id: 'gemini-free', kind: 'gemini', g: gem(k.gemini) });
+  // OpenAI：账户余额（赠送或预充的额度，没开自动充值时用完就停、不多扣钱）排在赠金一档；勾掉"OpenAI 是余额"就当常规付费排到后面
+  const oa = k.openai && { kind: 'compat', cfg: { base: devUrl(settings, 'openaiText') || OPENAI_API, key: k.openai, model: settings.tlOpenaiModel || 'gpt-6-luna', extra: { reasoning_effort: 'none' } } };
+  const oaCredit = settings.openaiCredit !== false;
+  if (oa && oaCredit) list.push({ id: 'openai', ...oa });
+  // Claude 的促销额度用完就停（没开自动充值），排在 Gemini 赠金前面；Gemini 赠金扣完会悄悄扣预付款，所以赠金里最后用
+  if (k.claude) list.push({ id: 'claude', kind: 'claude', key: k.claude, url: devUrl(settings, 'claude') || CLAUDE_API, model: settings.tlClaudeModel || 'claude-sonnet-5-5' });
+  if (creditKey && !over) list.push({ id: 'gemini-credit', kind: 'gemini', g: gem(creditKey) });
+  // 千问文字模型：先吃免费额度，之后也很便宜，整批 10 句约 3.8 秒；不思考
+  if (k.qwen) list.push({ id: 'qwen', kind: 'compat', cfg: { base: qwenTextBase(settings), key: k.qwen, model: settings.tlQwenModel || 'qwen3.8-flash', extra: { enable_thinking: false } } });
+  const c = settings.tlCompat || {};
+  if (c.base && c.key && c.model) { try { list.push({ id: 'compat', kind: 'compat', cfg: compatCfg(settings) }); } catch (e) {} }
+  if (oa && !oaCredit) list.push({ id: 'openai-paid', ...oa });
+  if (creditKey && over) list.push({ id: 'gemini-over', kind: 'gemini', g: gem(creditKey) });
+  const now = Date.now();
+  // 候选编号：「OpenAI 常规付费」「Gemini 赠金用完后」是同一个候选排到了后面
+  list.forEach((r) => { r.cid = { 'openai-paid': 'openai', 'gemini-over': 'gemini-credit' }[r.id] || r.id; });
+  let out = list;
+  if (cfg.mode === 'fixed' && cfg.pick) {
+    out = list.filter((r) => r.cid === cfg.pick);
+    if (!out.length) throw new Error(`文字翻译固定用「${RT.cand('text', cfg.pick)?.name || cfg.pick}」，但它的 Key 没填（设置页）`);
+  } else out = list.filter((r) => !(cfg.off || []).includes(r.cid));
+  if (!out.length) throw new Error('文字翻译还没有能用的 Key（设置页「API Key」里随便填一家就行）');
+  out.forEach((r) => {
+    r.name = TL_NAMES[r.id];
+    const c = RT.cand('text', r.cid);
+    r.bad = c && out.length > 1 ? RT.badOf('text', c, settings, health, now) : null;
+    r.coolUntil = r.bad ? r.bad.until : 0;
+  });
+  return [...out.filter((r) => !r.coolUntil), ...out.filter((r) => r.coolUntil)];
+}
+// 设置页显示"现在按什么顺序"（用页面上还没保存的设置算）
+async function tlOrder({ settings }) {
+  const { usage = {} } = await chrome.storage.local.get('usage');
+  const spent = geminiPaidSpent(usage[new Date().toISOString().slice(0, 7)]);
+  try { return { spent, list: (await tlRoutes(settings)).map((r) => ({ id: r.id, cid: r.cid, name: r.name, coolUntil: r.coolUntil || 0, why: r.bad ? RT.badText(r.bad) : '' })) }; } catch (e) { return { spent, list: [], err: e.message }; }
+}
+async function claudePost(r, prompt, n) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 60000);
+  let res, txt;
+  try {
+    res = await fetch(r.url, {
+      method: 'POST', signal: ac.signal,
+      headers: { 'Content-Type': 'application/json', 'x-api-key': r.key, 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({
+        model: r.model, max_tokens: 8000,
+        output_config: { effort: 'low', format: { type: 'json_schema', schema: { type: 'object', properties: { t: { type: 'array', items: { type: 'string' } } }, required: ['t'], additionalProperties: false } } },
+        messages: [{ role: 'user', content: prompt + `\n输出 JSON 对象：{"t": [${n} 句译文]}` }],
+      }),
+    });
+    txt = await res.text();
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? 'Claude 超时（60 秒）' : 'Claude 网络错误：' + e.message);
+  } finally { clearTimeout(timer); }
+  let d = null;
+  try { d = JSON.parse(txt); } catch (e) {}
+  if (!res.ok || d?.type === 'error') {
+    const err = new Error('Claude：' + ((d?.error && (d.error.message || d.error.type)) || txt.slice(0, 200) || 'HTTP ' + res.status));
+    err.status = res.status;
+    throw err;
+  }
+  if (d?.stop_reason === 'refusal') throw new Error('Claude 拒绝翻译这段');
+  const text = (d?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+  return { arr: pickArray(text), tok: (d?.usage?.input_tokens || 0) + (d?.usage?.output_tokens || 0) };
+}
+async function translateOnce(prompt, n, r, retry) {
+  if (r.kind === 'claude') return claudePost(r, prompt, n);
+  if (r.kind === 'compat') {
+    const cfg = r.cfg;
+    const msgs = [{ role: 'user', content: prompt + `\n只输出 JSON 对象：{"t": [${n} 句译文]}` }];
+    let d;
+    try { d = await compatPost(cfg, { ...cfg.extra, model: cfg.model, messages: msgs, temperature: retry ? 0.5 : 0.2, response_format: { type: 'json_object' } }); } catch (e) {
+      if (e.status !== 400 && e.status !== 422 || TL_COOL_RE.test(e.message)) throw e; // 欠费、额度用完不是格式问题，别再试一遍
+      d = await compatPost(cfg, cfg.loose ? { model: cfg.model, messages: msgs } : { ...cfg.extra, model: cfg.model, messages: msgs, temperature: retry ? 0.5 : 0.2 }); // 不支持 response_format 的接口
+    }
+    return { arr: pickArray(d?.choices?.[0]?.message?.content), tok: d?.usage?.total_tokens || 0 };
+  }
+  const g = r.g;
+  const tm = g.settings?.laTranslateModel || 'gemini-3.5-flash-lite';
+  const body = (think) => ({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: { type: 'ARRAY', items: { type: 'STRING' } }, ...(think ? { thinkingConfig: { thinkingLevel: think } } : {}) },
+  });
+  let res;
+  if (retry) res = await gpost(`models/${tm}:generateContent`, body(null), g);
+  else {
+    try { res = await gpost(`models/${tm}:generateContent`, body('minimal'), g); } catch (e) {
+      if (!/thinking/i.test(e.message)) throw e;
+      res = await gpost(`models/${tm}:generateContent`, body(null), g); // 这个模型不支持"最少思考"
+    }
+  }
+  let arr = [];
+  try { arr = pickArray(res.candidates[0].content.parts.map((p) => p.text || '').join('')); } catch (e) {}
+  return { arr, tok: res.usageMetadata?.totalTokenCount || 0 };
+}
+// 用一家翻一批：句数对不上或有重复就在同一家重做一次
+async function translateWith(r, sents, prompt) {
+  let { arr: tr, tok } = await translateOnce(prompt, sents.length, r, false);
+  const ok = (a) => a.length === sents.length && a.every((x) => typeof x === 'string' && x.trim());
+  // 相邻两句原文不同、译文却一模一样：模型把两句的意思并成一句又重复了一遍，字幕会对不上说话
+  const dup = (a) => a.some((x, i) => i > 0 && String(x).trim() === String(a[i - 1]).trim() && sents[i].t.trim() !== sents[i - 1].t.trim());
+  if (!ok(tr) || dup(tr)) {
+    const r2 = await translateOnce(prompt, sents.length, r, true).catch(() => null);
+    const tr2 = r2 ? r2.arr : [];
+    if (r2) tok += r2.tok;
+    if (ok(tr2) && (!dup(tr2) || !ok(tr))) tr = tr2;
+    else if (tr.length !== sents.length) throw new Error('翻译结果句数对不上');
+  }
+  return { tr: tr.map((x) => (typeof x === 'string' ? x : '')), tok };
+}
+async function translateSents(sents, langName, context, settings) {
+  const prompt = tlPrompt(sents, langName, context);
+  const routes = await tlRoutes(settings);
+  const fails = [];
+  for (const r of routes) {
+    try {
+      const out = await translateWith(r, sents, prompt);
+      if (r.cid) { addUsage('tl:' + r.id, out.tok).catch(() => {}); if (r.coolUntil) markGood('text', r.cid).catch(() => {}); }
+      return { ...out, via: TL_NAMES[r.id] || '', cid: r.cid || '', switched: fails.length > 0, why: fails.map((f) => f.name).join('、') };
+    } catch (e) {
+      if (routes.length === 1) throw e;
+      console.warn('tl route failed', r.id, e.message);
+      // 句数对不上这类偶发问题不记；Key、欠费、限流、网络都记下，下次先用别家
+      if (r.cid && (e.status || RT.classify(e.message, e.status) !== 'other')) await markBad('text', r.cid, e.message, e.status, settings).catch(() => {});
+      fails.push({ name: TL_NAMES[r.id], msg: e.message });
+    }
+  }
+  throw new Error('文字翻译各家都失败了：' + fails.map((f) => `${f.name}（${f.msg.slice(0, 60)}）`).join('；'));
+}
+
+// ---------------- 四档模型：设置页、视频上的小菜单用的状态 ----------------
+// 每档：怎么选（auto/fixed）、按顺序会用哪几个、每个候选有没有 Key、最近坏没坏（原因）
+async function tierStatus({ settings, dub = false } = {}) {
+  if (!settings) ({ settings } = await chrome.storage.local.get('settings'));
+  const health = await healthGet(), now = Date.now();
+  const out = {};
+  for (const tier of Object.keys(RT.TIERS)) {
+    const cfg = RT.tierCfg(settings, tier);
+    let order;
+    if (tier === 'text') {
+      let tl = [];
+      try { tl = await tlRoutes({ ...settings, tlChannel: 'auto' }); } catch {}
+      order = [...new Set(tl.map((r) => r.cid))];
+    } else order = RT.list(tier, settings, health, now, { dub: tier === 'voice' && dub }).map((r) => r.id);
+    const cands = RT.CANDS[tier].map((c) => {
+      const key = RT.keyOf(c.cred, settings);
+      const bad = key ? RT.badOf(tier, c, settings, health, now) : null;
+      return { id: c.id, name: c.name, short: c.short, price: c.price, hasKey: !!key, off: (cfg.off || []).includes(c.id), bad: bad ? RT.badText(bad, now) : '', badKind: bad?.kind || '', badMsg: bad?.why || '', at: order.indexOf(c.id) };
+    });
+    out[tier] = { mode: cfg.mode, pick: cfg.pick, order, cands };
+  }
+  const { probeAt = 0 } = await chrome.storage.local.get('probeAt');
+  return { tiers: out, probeAt };
+}
+
+// 提前试一下每把 Key：用最小的请求（不到 0.01 美分），Key 不对、欠费就记下来，开始翻译时直接跳过、不再先报一大堆错
+// force = 设置页点「重新检查」；否则 12 小时内、Key 没变就不重复试
+const PROBE_EVERY = 12 * 36e5;
+async function probeOne(cred, key, settings) {
+  const post = async (url, headers, body) => {
+    const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 20000);
+    try {
+      const r = await fetch(url, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined, signal: ac.signal });
+      const txt = await r.text();
+      if (r.ok) return null;
+      let m = txt; try { const j = JSON.parse(txt); const e = Array.isArray(j) ? j[0]?.error : j.error; m = (e && [e.code, e.status, e.message].filter((x) => x && typeof x === 'string').join('：')) || j.message || txt; } catch {}
+      return { status: r.status, msg: String(m).slice(0, 200) };
+    } catch (e) { return { status: 0, msg: '网络错误：' + (e.name === 'AbortError' ? '超时' : e.message) }; } finally { clearTimeout(t); }
+  };
+  if (cred.startsWith('gemini')) {
+    const base = devUrl(settings, 'gapi') ? settings.devEndpoints.gapi : GAPI;
+    return post(base + 'models/gemini-3.5-flash-lite:generateContent', { 'X-Goog-Api-Key': key }, { contents: [{ role: 'user', parts: [{ text: '1' }] }], generationConfig: { maxOutputTokens: 1 } });
+  }
+  if (cred === 'openai') return post((devUrl(settings, 'openaiText') || OPENAI_API) + '/chat/completions', { Authorization: 'Bearer ' + key }, { model: settings.tlOpenaiModel || 'gpt-6-luna', reasoning_effort: 'none', max_completion_tokens: 16, messages: [{ role: 'user', content: '1' }] });
+  if (cred === 'qwen') return post(qwenTextBase(settings) + '/chat/completions', { Authorization: 'Bearer ' + key }, { model: settings.tlQwenModel || 'qwen3.8-flash', enable_thinking: false, max_tokens: 1, messages: [{ role: 'user', content: '1' }] });
+  if (cred === 'claude') return post(devUrl(settings, 'claude') || CLAUDE_API, { 'x-api-key': key, 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' }, { model: settings.tlClaudeModel || 'claude-sonnet-5-5', max_tokens: 1, messages: [{ role: 'user', content: '1' }] });
+  if (cred === 'compat') {
+    // 「其他模型」：拿模型列表看 Key 对不对，不花钱
+    try { const e = await post(compatCfg(settings).base + '/models', { Authorization: 'Bearer ' + key }); return e && ![401, 402, 403].includes(e.status) ? undefined : e; } catch { return undefined; }
+  }
+  return undefined;
+}
+async function tierCheck({ force = false, settings } = {}) {
+  if (!settings) ({ settings } = await chrome.storage.local.get('settings'));
+  if (!settings) return { skipped: true };
+  // 关了自动检查，或在跑测试（用仿真服务器）：只在设置页点「重新检查」时才试
+  if (!force && (settings.healthProbe === false || (settings.devEndpoints && Object.keys(settings.devEndpoints).length))) return { skipped: true };
+  const creds = [...new Set(Object.values(RT.CANDS).flat().map((c) => c.cred))];
+  const keys = Object.fromEntries(creds.map((c) => [c, RT.keyOf(c, settings)]).filter(([, k]) => k));
+  const sig = Object.entries(keys).map(([c, k]) => c + RT.sig(k)).sort().join(',');
+  const { probeAt = 0, probeSig = '' } = await chrome.storage.local.get(['probeAt', 'probeSig']);
+  if (!force && sig === probeSig && Date.now() - probeAt < PROBE_EVERY) return { skipped: true };
+  await chrome.storage.local.set({ probeAt: Date.now(), probeSig: sig });
+  // 同一把 Key 只试一次（比如 Gemini 赠金 Key 和付费 Key 是同一把）
+  const byKey = new Map();
+  for (const [c, k] of Object.entries(keys)) { if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(c); }
+  const results = {};
+  await Promise.all([...byKey.entries()].map(async ([k, cs]) => {
+    const err = await probeOne(cs[0], k, settings);
+    for (const c of cs) results[c] = err === undefined ? null : err ? { ok: false, kind: RT.classify(err.msg, err.status), msg: err.msg } : { ok: true };
+  }));
+  await withLock('__health', async () => {
+    const h = await healthGet();
+    for (const [c, r] of Object.entries(results)) {
+      if (!r) continue;
+      if (r.ok) {
+        // 能用了（充过值、换过 Key）：这把 Key 上的记录、各档里"Key 不对 / 欠费"的记录都清掉
+        delete h['cred:' + c];
+        for (const [slot, e] of Object.entries(h)) if (/^(text|replay|live|voice):/.test(slot) && ['auth', 'billing'].includes(e.kind) && RT.cand(slot.split(':')[0], slot.split(':')[1])?.cred === c) delete h[slot];
+        if (force) for (const slot of Object.keys(h)) if (/^(text|replay|live|voice):/.test(slot) && RT.cand(slot.split(':')[0], slot.split(':')[1])?.cred === c) delete h[slot];
+      } else if (r.kind === 'auth' || r.kind === 'billing') {
+        h['cred:' + c] = { until: RT.coolUntil(r.kind), kind: r.kind, why: r.msg, sig: RT.sig(keys[c]), at: Date.now(), probe: true };
+      }
+    }
+    await chrome.storage.local.set({ routeHealth: h });
+  });
+  return { results };
+}
+// Key 改了：过一会儿在后台试一次新的
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area !== 'local' || !ch.settings) return;
+  const a = ch.settings.oldValue, b = ch.settings.newValue;
+  if (!b || JSON.stringify(a?.keys) === JSON.stringify(b.keys) && a?.tlGeminiKey === b.tlGeminiKey && JSON.stringify(a?.tlCompat) === JSON.stringify(b.tlCompat) && a?.geminiFreeTier === b.geminiFreeTier) return;
+  if (b.healthProbe === false || (b.devEndpoints && Object.keys(b.devEndpoints).length)) return;
+  clearTimeout(self._probeT);
+  self._probeT = setTimeout(() => tierCheck({}).catch(() => {}), 3000);
+});
+
+// ---------------- 自带字幕：内容脚本把字幕里的词（带时间）送过来，这里按句切开、翻译 ----------------
+// words: [{t, s, e}]（按时间排好）；cjk：原文是中日文（词之间不加空格）；auto：自动字幕（多半没标点，按停顿断句）
+async function ccTranslate({ words, langName, context = [], cjk = false, auto = false, noTl = false }) {
+  const { settings } = await chrome.storage.local.get('settings');
+  let text = '';
+  const ann = [];
+  for (const w of words) {
+    const t = String(w.t || '').trim();
+    if (!t) continue;
+    if (text && !cjk) text += ' ';
+    ann.push({ text: t, start_offset: w.s, end_offset: w.e });
+    text += t;
+  }
+  // 自动字幕多半没有标点：说了 4 秒以上遇到小停顿就断，最长 9 秒；人工字幕有标点，只在长句里遇到明显停顿才断
+  const hasPunct = /[.!?。！？]/.test(text);
+  const sents = toSentences(text, ann, -Infinity, { soft: auto && !hasPunct ? { after: 4, gap: 0.25, max: 9 } : auto ? { after: 5, gap: 0.3, max: 11 } : { after: 7, gap: 0.6 } });
+  if (!sents.length || noTl) return { sents, usage: { textTok: 0 } }; // 只要原文：不翻译
+  const { tr, tok, via, cid, switched, why } = await translateSents(sents, langName, context, settings);
+  sents.forEach((x, i) => { x.tr = tr[i]; });
+  return { sents, usage: { textTok: tok }, via, cid, switched, why };
+}
+
+// 画面里是不是已经烧进了目标语言的字幕（硬字幕）：看几帧截图
+async function hardSubs({ images, langName }) {
+  const g = await geminiKey();
+  const tm = g.settings?.laTranslateModel || 'gemini-3.5-flash-lite';
+  const body = {
+    contents: [{ role: 'user', parts: [
+      ...images.map((b64) => ({ inlineData: { mimeType: 'image/jpeg', data: b64 } })),
+      { text: `这几张是同一个视频不同时刻的截图。判断画面里有没有"烧进画面的对白字幕"（硬字幕：画面下方或上方随说话变化的台词文字；台标、标题、片头字、新闻滚动条、PPT 上的字都不算）。如果有，字幕是什么语言，其中有没有${langName}。` },
+    ] }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: { type: 'OBJECT', properties: { hasSubtitles: { type: 'BOOLEAN' }, languages: { type: 'ARRAY', items: { type: 'STRING' } }, hasTarget: { type: 'BOOLEAN' } }, required: ['hasSubtitles', 'hasTarget'] },
+      thinkingConfig: { thinkingLevel: 'minimal' },
+    },
+  };
+  const r = await gpost(`models/${tm}:generateContent`, body, g);
+  try { return JSON.parse(r.candidates[0].content.parts.map((p) => p.text || '').join('')); } catch (e) { return null; }
+}
+
+// ---------------- 消息 ----------------
+// ---------------- X 帖子：「翻」即时翻译、「析」帖子分析 ----------------
+// 用哪家、哪个模型、多强的推理在设置页选（route-core.js X_LINES / X_FEATS）；选的那家没 Key 或出错就换别家
+const X_NAMES = Object.fromEntries(XLSRoute.X_LINES.map((l) => [l.id, l.name]));
+const X_SETS = { tl: 'xTranslate', an: 'xAnalyze', ed: 'xEdit' }; // 翻、析、改 → 设置项的前缀
+// 设置里选的那家排第一，别的有 Key 的当备用；额度用完的（记 30 分钟）排到最后
+async function xRoutes(settings, which) {
+  const { routeCool = {} } = await chrome.storage.local.get('routeCool');
+  const sel = XLSRoute.xPick(settings, X_SETS[which]);
+  const mk = (id) => {
+    const key = XLSRoute.xKey(settings, id), { model, effort } = sel[id];
+    if (id === 'claude') return { id, key, url: devUrl(settings, 'claude') || CLAUDE_API, model, effort };
+    // 别的都是 OpenAI 兼容接口。inline：对方服务器取不到 X 的图（国内的、或只收内嵌图的），先在这边下好再发
+    const c = {
+      openai: () => ({ base: devUrl(settings, 'openaiText') || OPENAI_API }),
+      gemini: () => ({ base: devUrl(settings, 'geminiText') || GAPI + 'openai', inline: true }),
+      qwen: () => ({ base: qwenTextBase(settings), extra: { enable_thinking: false }, inline: true }),
+      compat: () => ({ ...compatCfg(settings), inline: true }),
+      cpa: () => ({ base: devUrl(settings, 'cpa') || String(settings.cpaBase || '').trim().replace(/\/+$/, '') || XLSRoute.CPA_BASE }),
+    }[id]();
+    return { id, cfg: { ...c, key, model, effort } };
+  };
+  const list = XLSRoute.xOrder(settings, X_SETS[which]).flatMap((id) => { try { return [mk(id)]; } catch (e) { return []; } });
+  if (!list.length) throw new Error('还没填 Key：点浏览器右上角的插件图标，在「API Key」里填一家就能用');
+  const now = Date.now();
+  const cooled = (r) => routeCool['tl-' + r.id] > now;
+  return [...list.filter((r) => !cooled(r)), ...list.filter(cooled)];
+}
+// OpenAI 兼容接口的请求体：支持推理强度的带上
+const compatBody = (cfg, prompt, imgs, plain) => ({ model: cfg.model, messages: [{ role: 'user', content: xContent('compat', prompt, imgs) }], ...(plain ? {} : { ...cfg.extra, ...(cfg.effort ? { reasoning_effort: cfg.effort } : {}) }) });
+async function inlineImage(url) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error('图片 ' + r.status);
+  const u8 = new Uint8Array(await r.arrayBuffer());
+  let b = '';
+  for (let i = 0; i < u8.length; i += 0x8000) b += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  return `data:${(r.headers.get('content-type') || 'image/jpeg').split(';')[0]};base64,${btoa(b)}`;
+}
+// 问一家：不收图或不认参数（400）时，去掉图和额外参数再问一次。欠费、限流不重试，直接换下一家
+async function compatAsk(cfg, prompt, images, send) {
+  // 有一张图下不来就整批不带：少了中间一张，提示词里写的「第几张」会对不上
+  const imgs = cfg.inline ? await Promise.all(images.slice(0, X_IMGS).map(inlineImage)).catch(() => []) : images;
+  try { return await send(compatBody(cfg, prompt, imgs)); } catch (e) {
+    if (e.status !== 400 && e.status !== 422 || TL_COOL_RE.test(e.message) || (!imgs.length && !cfg.loose)) throw e;
+    return send(compatBody(cfg, prompt, [], cfg.loose));
+  }
+}
+// Claude 的推理强度：设置里选的优先；空 = 这个模型不支持，不传
+const claudeEffort = (r, effort) => { const e = r.effort ?? effort; return e ? { output_config: { effort: e } } : {}; };
+async function claudeText(r, content, { maxTokens = 4000, effort = 'low' } = {}) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 120000);
+  let res, txt;
+  try {
+    res = await fetch(r.url, {
+      method: 'POST', signal: ac.signal,
+      headers: { 'Content-Type': 'application/json', 'x-api-key': r.key, 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({ model: r.model, max_tokens: maxTokens, ...claudeEffort(r, effort), messages: [{ role: 'user', content }] }),
+    });
+    txt = await res.text();
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? 'Claude 超时' : 'Claude 网络错误：' + e.message);
+  } finally { clearTimeout(timer); }
+  let d = null;
+  try { d = JSON.parse(txt); } catch (e) {}
+  if (!res.ok || d?.type === 'error') {
+    const err = new Error('Claude：' + ((d?.error && (d.error.message || d.error.type)) || txt.slice(0, 200) || 'HTTP ' + res.status));
+    err.status = res.status;
+    throw err;
+  }
+  if (d?.stop_reason === 'refusal') throw new Error('Claude 拒绝处理这条');
+  return { text: (d?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim(), tok: (d?.usage?.input_tokens || 0) + (d?.usage?.output_tokens || 0) };
+}
+// 帖子内容 → 各家的消息格式（文字 + 图片链接）
+const X_IMGS = 6; // 一次最多带几张图
+function xContent(kind, prompt, images = []) {
+  const imgs = images.slice(0, X_IMGS);
+  if (kind === 'claude') return [...imgs.map((url) => ({ type: 'image', source: { type: 'url', url } })), { type: 'text', text: prompt }];
+  return imgs.length ? [...imgs.map((url) => ({ type: 'image_url', image_url: { url } })), { type: 'text', text: prompt }] : prompt;
+}
+async function xRun(which, prompt, images, opts) {
+  const { settings } = await chrome.storage.local.get('settings');
+  const routes = await xRoutes(settings || {}, which);
+  const fails = [];
+  for (const r of routes) {
+    try {
+      let out;
+      if (r.id === 'claude') out = await claudeText(r, xContent('claude', prompt, images), opts);
+      else {
+        const d = await compatAsk(r.cfg, prompt, images, (b) => compatPost(r.cfg, b));
+        out = { text: noThink(d?.choices?.[0]?.message?.content || '').trim(), tok: d?.usage?.total_tokens || 0 };
+      }
+      if (!out.text) throw new Error('返回是空的');
+      await addUsage('tl:x-' + r.id, out.tok);
+      return { text: out.text, via: xVia(r), switched: fails.length > 0 };
+    } catch (e) {
+      if (TL_COOL_RE.test(e.message) || [401, 402, 403, 429].includes(e.status)) await coolDown('tl-' + r.id);
+      fails.push(`${X_NAMES[r.id]}（${String(e.message).slice(0, 80)}）`);
+    }
+  }
+  throw new Error('都没成功：' + fails.join('；'));
+}
+const xWho = (p) => `${p.author || ''}${p.handle ? ' ' + p.handle : ''}`;
+const xQuoteText = (q) => q.text || q.other || (q.images?.length ? '（没有文字，内容都在图里）' : '（没取到内容）');
+// 它回复的那条（页面上认出来的上一楼，或 FxTwitter 查到的）：放在最前面，模型先看懂对方说了什么
+const xParentText = (pa) => !pa ? '' : [
+  `${pa.rel === 'thread' ? '这条帖子是下面这条帖子底下的评论' : '这条帖子是一条回复，它回复的是'}（${xWho(pa)}${pa.time ? '，发于 ' + pa.time : ''}）：\n${pa.text || '（无文字）'}`,
+  pa.quote ? `  那条帖子引用的帖子（${xWho(pa.quote)}）：\n${xQuoteText(pa.quote)}` : '',
+  pa.card ? `  那条帖子附带的链接卡片：${pa.card}` : '',
+].filter(Boolean).join('\n');
+const xPostText = (p) => [
+  xParentText(p.parent),
+  `${p.parent ? '这条帖子（要分析的就是它）的作者' : '作者'}：${xWho(p)}${p.time ? '，发于 ' + p.time : ''}`,
+  `正文：\n${p.text || '（无文字）'}`,
+  p.quote ? `引用的帖子（${xWho(p.quote)}）：\n${xQuoteText(p.quote)}` : '',
+  p.card ? `附带链接卡片：${p.card}` : '',
+  p.pics || '',
+].filter(Boolean).join('\n\n');
+// 把几处的图排成一串，并写清楚第几张是谁的：帖子自己的、引用帖的、它回复的那条的、那条引用的。
+// 先每处轮流保底 2 张（按这个顺序），还有空位再按顺序补满（自己的最多 4 张），一共最多 X_IMGS 张
+function xPics(post) {
+  const norm = (a) => (a || []).map((x) => (typeof x === 'string' ? { url: x } : x));
+  const groups = [
+    { who: '帖子自己的', arr: norm(post.images), cap: 4 },
+    { who: '引用的帖子里的', arr: norm(post.quote?.images), cap: X_IMGS },
+    { who: '它回复的那条帖子里的', arr: norm(post.parent?.images), cap: 4 },
+    { who: '它回复的那条帖子引用的帖子里的', arr: norm(post.parent?.quote?.images), cap: 2 },
+  ];
+  const seen = new Set();
+  for (const g of groups) g.arr = g.arr.filter((x) => x.url && !seen.has(x.url) && seen.add(x.url));
+  const take = groups.map(() => 0);
+  let left = X_IMGS;
+  for (const lim of [2, Infinity]) groups.forEach((g, k) => {
+    const n = Math.max(0, Math.min(g.arr.length, g.cap, lim) - take[k], 0);
+    const add = Math.min(n, left);
+    take[k] += add; left -= add;
+  });
+  const urls = [], lines = [];
+  groups.forEach((g, k) => {
+    const arr = g.arr.slice(0, take[k]);
+    if (arr.length) lines.push(`${g.who}：${arr.map((x, i) => `第 ${urls.length + i + 1} 张${x.video ? '（视频的封面，视频本身看不到）' : ''}`).join('、')}`);
+    urls.push(...arr.map((x) => x.url));
+  });
+  return { urls, note: urls.length ? ['附图（按顺序在上面）', ...lines].join('\n') : '' };
+}
+async function xTranslate({ texts, langName, id, truncIdx = -1 }) {
+  if (truncIdx >= 0 && /^\d+$/.test(id || '')) {
+    const f = await xFull(id);
+    if (f && f.text.length > texts[truncIdx].length) { texts = [...texts]; texts[truncIdx] = f.text; }
+  }
+  const prompt = `把下面${texts.length > 1 ? '几段' : '这段'} X（推特）帖子文字翻译成${langName}。要求：自然口语、像母语者写的帖子；保留原有的换行、@用户名、#话题、链接、表情和数字；专有名词按通行译法；不要解释，不要加引号。` +
+    (texts.length > 1 ? `\n输出格式：每段译文前单独一行写 ===段号===（从 1 开始），共 ${texts.length} 段。\n\n` + texts.map((t, i) => `===${i + 1}===\n${t}`).join('\n') : `只输出译文。\n\n${texts[0]}`);
+  const r = await xRun('tl', prompt, [], { maxTokens: 4000, effort: 'low' });
+  let parts = [r.text];
+  if (texts.length > 1) {
+    parts = r.text.split(/^\s*===\s*\d+\s*===\s*$/m).map((x) => x.trim()).filter((x, i, a) => x || i > 0);
+    if (parts[0] === '' ) parts.shift();
+    if (parts.length !== texts.length) throw new Error('译文段数对不上');
+  }
+  return { parts, via: r.via, switched: r.switched };
+}
+// 「改」：把回复框里的草稿改顺，用草稿自己的语言；去 AI 味规则按设置带不带
+// to：改完写成哪种语言（「英」按钮），空就是原来的语言
+async function xEdit({ text, context, to = '' }) {
+  const draft = String(text || '').trim();
+  if (!draft) throw new Error('回复框是空的');
+  if (to && !EDIT_LANGS[to]) to = '';
+  const { settings } = await chrome.storage.local.get('settings');
+  const skill = settings?.xEditSkill !== false, max = settings?.xEditFit !== false ? X_MAX : 0;
+  const run = (prompt, imgs = []) => xRun('ed', prompt, imgs, { maxTokens: 8000, effort: 'low' });
+  const ctx = typeof context === 'string' ? { text: context ? `我正在回复的帖子：\n${context.slice(0, 1500)}` : '', images: [], ref: '' } : await xEditContext(context, settings);
+  const r = await run(editPrompt({ draft, context: ctx.text, skill, max, to }), ctx.images);
+  let out = cleanEdit(r.text, draft, !!to);
+  // 模型数不准长度：这边按 X 的算法数，超了就让它再压，目标一次比一次低。压不动、出错就用目前最短的，由页面提示还超多少
+  for (let i = 0; max && xLen(out) > max && i < 3; i++) {
+    try {
+      const t = cleanEdit((await run(shortenPrompt({ text: out, skill, max, aim: Math.round(max * (0.86 - i * 0.1)) }))).text, to ? out : draft);
+      if (xLen(t) < xLen(out)) out = t;
+    } catch (e) { break; }
+  }
+  return { text: out, via: r.via, switched: r.switched, len: xLen(out), was: xLen(draft), max, to, ref: ctx.ref };
+}
+// 「改」的参考：回复主帖只带主帖；回复评论带这条评论和主帖。中间的楼层、视频都不带
+// 页面认不出主帖（时间线上的弹窗）时，用 FxTwitter 顺着"回复的是哪条"往上找，最多 8 层
+// FxTwitter 第一次查一条帖子要 3～4 秒（12-21 实测，之后有缓存就几十毫秒）：点回复按钮时页面就让这边先找（x.ctxWarm），
+// 等说完话点「改」时多半已经找好；没找好最多再等 5 秒，还没有就只带正在回复的那条
+// 图：帖子字很少（内容多半在图里）才带它的第一张照片，主帖和评论各最多一张
+async function fxTweet(settings, id) {
+  try {
+    const r = await fetch((settings?.devEndpoints?.fx || 'https://api.fxtwitter.com/i/status/') + encodeURIComponent(id), { signal: AbortSignal.timeout(6000) });
+    return r.ok ? (await r.json()).tweet || null : null;
+  } catch (e) { return null; }
+}
+const walkCache = new Map(); // 帖子编号 → { at, p: Promise<{ t, top }> }
+function walkUp(settings, id) {
+  const now = Date.now(), hit = walkCache.get(id);
+  if (hit && now - hit.at < 15 * 60e3) return hit.p;
+  const p = (async () => {
+    const until = Date.now() + 15000;
+    const t = await fxTweet(settings, id);
+    let cur = t, top = null;
+    for (let i = 0; cur?.replying_to_status && i < 8 && Date.now() < until; i++) {
+      const up = await fxTweet(settings, cur.replying_to_status);
+      if (!up) break;
+      top = up; cur = up;
+    }
+    return { t, top };
+  })();
+  walkCache.set(id, { at: now, p });
+  for (const [k, v] of walkCache) if (now - v.at > 15 * 60e3) walkCache.delete(k);
+  p.then((r) => { if (!r.t) walkCache.delete(id); }); // 没查到不记，下次再查
+  return p;
+}
+async function xCtxWarm({ id }) {
+  if (!/^\d+$/.test(id || '')) return false;
+  const { settings } = await chrome.storage.local.get('settings');
+  walkUp(settings, id);
+  return true;
+}
+const fxPost = (t) => {
+  const pics = (x) => (x?.media?.all || []).map((m) => (m.type === 'photo' ? { url: String(m.url || '').replace(/name=\w+/, 'name=medium') } : { url: m.thumbnail_url, video: true })).filter((m) => m.url);
+  return { id: t.id, author: t.author?.name || '', handle: '@' + (t.author?.screen_name || ''), text: t.raw_text?.text || t.text || '', images: pics(t),
+    quote: t.quote ? { author: t.quote.author?.name || '', handle: '@' + (t.quote.author?.screen_name || ''), text: t.quote.raw_text?.text || t.quote.text || '', images: pics(t.quote) } : null };
+};
+async function xEditContext(c, settings) {
+  if (!c?.target) return { text: '', images: [], ref: '' };
+  let target = c.target, root = c.root || null, known = !!c.onStatus || !!root;
+  const okId = (id) => /^\d+$/.test(id || '');
+  if (!known && okId(target.id)) {
+    const w = await Promise.race([walkUp(settings, target.id), new Promise((res) => setTimeout(() => res(null), 5000))]);
+    const t = w?.t, top = w?.top;
+    known = !!t && !t.replying_to_status;
+    if (t && target.truncated && (t.raw_text?.text || t.text || '').length > (target.text || '').length) target = { ...target, text: t.raw_text?.text || t.text };
+    if (top) { root = fxPost(top); known = !top.replying_to_status; }
+  }
+  const plain = (x) => String(x || '').replace(/https?:\/\/\S+/g, '').trim();
+  const images = [];
+  const block = (who, p, max) => {
+    if (!p) return '';
+    const name = [p.author, p.handle].filter(Boolean).join(' ');
+    const out = [`${who}${name ? `（${name}）` : ''}：\n${(p.text || '（没有文字）').slice(0, max)}`];
+    if (p.quote && (p.quote.text || p.quote.images?.length)) out.push(`  它引用的帖子（${[p.quote.author, p.quote.handle].filter(Boolean).join(' ')}）：${(p.quote.text || '（只有图）').slice(0, 400)}`);
+    if (p.card) out.push(`  附带链接卡片：${String(p.card).slice(0, 200)}`);
+    const own = (p.images || []).map((x) => (typeof x === 'string' ? { url: x } : x));
+    const photo = own.find((x) => !x.video) || (plain(p.quote?.text).length < 60 && (p.quote?.images || []).map((x) => (typeof x === 'string' ? { url: x } : x)).find((x) => !x.video));
+    if (own.some((x) => x.video)) out.push('  （附了视频，看不到）');
+    if (photo && plain(p.text).length < 60 && images.length < 2) { images.push(photo.url); out.push(`  （配图：上面第 ${images.length} 张）`); }
+    return out.join('\n');
+  };
+  const parts = root ? [block(known ? '主帖' : '上面的帖子', root, 1500), block('我正在回复的评论', target, 1000)] : [block(known ? '主帖（我正在回复的就是它）' : '我正在回复的帖子', target, 1500)];
+  const ref = (root ? `参考了${known ? '主帖' : '上面的帖子'}和你回复的那条评论` : `参考了你回复的${known ? '主帖' : '帖子'}`) + (images.length ? `（带了 ${images.length} 张图）` : '');
+  return { text: parts.filter(Boolean).join('\n\n'), images, ref };
+}
+// 帖子在时间线上被折叠（"显示更多"）：用 FxTwitter 的公开接口取全文、引用和图片（只传帖子编号）
+async function xFull(id) {
+  try {
+    const r = await fetch(`https://api.fxtwitter.com/i/status/${encodeURIComponent(id)}`);
+    if (!r.ok) return null;
+    const t = (await r.json()).tweet;
+    if (!t) return null;
+    const pics = (x) => (x.media?.all || []).map((m) => (m.type === 'photo' ? { url: String(m.url || '').replace(/name=\w+/, 'name=medium') } : { url: m.thumbnail_url, video: true })).filter((m) => m.url);
+    return { text: t.raw_text?.text || t.text || '', quote: t.quote ? { author: t.quote.author?.name, handle: '@' + (t.quote.author?.screen_name || ''), text: t.quote.raw_text?.text || t.quote.text || '', images: pics(t.quote) } : null,
+      images: pics(t) };
+  } catch (e) { return null; }
+}
+// 「复制」：整条帖子整理成纯文本。4 秒取不到全文就用页面上读到的
+async function xCopy({ post, id, url }) {
+  let full = null;
+  if (/^\d+$/.test(id || '')) {
+    try {
+      const { settings } = await chrome.storage.local.get('settings');
+      const r = await fetch((settings?.devEndpoints?.fx || 'https://api.fxtwitter.com/i/status/') + id, { signal: AbortSignal.timeout(4000) });
+      if (r.ok) full = (await r.json()).tweet || null;
+    } catch (e) {}
+  }
+  return { text: copyText({ post, full, url }), full: !!full };
+}
+// 「下」：列出这条帖子能下的图片和视频（视频最高清、图片原图）。只能查公开帖子：私密账号的查不到
+// quick：只用页面上读到的，不联网，马上返回（弹保存窗口要先有文件名）
+const mediaSeen = new Map(); // 帖子编号 → 正在查或查到的结果：鼠标移到按钮上就开始查，点的时候不用再等
+async function xMedia({ post, id, quick }) {
+  if (quick) return mediaPlan({ post, id });
+  const { settings } = await chrome.storage.local.get('settings');
+  let full = null;
+  if (/^\d+$/.test(id || '')) {
+    if (!mediaSeen.has(id)) {
+      const p = fxTweet(settings, id);
+      mediaSeen.set(id, p);
+      if (mediaSeen.size > 100) mediaSeen.delete(mediaSeen.keys().next().value);
+      p.then((t) => { if (!t && mediaSeen.get(id) === p) mediaSeen.delete(id); }); // 没查到的不记，下次再查
+    }
+    full = await mediaSeen.get(id);
+  }
+  return { ...mediaPlan({ post, full, id }), full: !!full };
+}
+// 下载过的：帖子编号（整条下完）或 m:图片视频编号（看大图时单独下的）→ 时间，按钮显示绿色对号。只记最近 5000 条
+let dlQueue = Promise.resolve(); // 读出来再写回去的操作排队做，免得两个同时写丢一个
+const dlTurn = (fn) => { const p = dlQueue.then(fn); dlQueue = p.catch(() => {}); return p; };
+async function markDone(marks) {
+  const add = [].concat(marks || []).filter((k) => /^(\d+|m:[\w-]+)$/.test(k));
+  if (!add.length) return;
+  const { xDone = {} } = await chrome.storage.local.get('xDone');
+  for (const k of add) xDone[k] = Date.now();
+  const ids = Object.keys(xDone);
+  if (ids.length > 5000) for (const k of ids.sort((x, y) => xDone[x] - xDone[y]).slice(0, ids.length - 5000)) delete xDone[k];
+  await chrome.storage.local.set({ xDone });
+}
+// 不问位置：交给浏览器存进「下载」文件夹，重名自动加编号。marks 是要打对号的编号：这批全部存完才打
+async function xSave({ files, marks = [] }) {
+  const list = (files || []).filter((f) => mediaUrlOk(f.url) && f.name);
+  if (!list.length) throw new Error('没有能下的文件');
+  return dlTurn(async () => {
+    const ids = await Promise.all(list.map((f) => chrome.downloads.download({ url: f.url, filename: f.name, saveAs: false, conflictAction: 'uniquify' })));
+    if (marks.length) {
+      const { xDl = [] } = await chrome.storage.session.get('xDl');
+      await chrome.storage.session.set({ xDl: [...xDl, { marks, left: ids }] });
+      for (const d of await Promise.all(ids.map((n) => chrome.downloads.search({ id: n })))) if (d[0]) await dlSettle(d[0].id, d[0].state); // 小文件可能已经下完了
+    }
+    return { n: ids.length };
+  });
+}
+async function dlSettle(dlId, state) {
+  if (state !== 'complete' && state !== 'interrupted') return;
+  const { xDl = [] } = await chrome.storage.session.get('xDl');
+  const job = xDl.find((j) => j.left.includes(dlId));
+  if (!job) return;
+  job.left = job.left.filter((n) => n !== dlId);
+  const over = state === 'interrupted' || !job.left.length;
+  await chrome.storage.session.set({ xDl: over ? xDl.filter((j) => j !== job) : xDl });
+  if (over && state === 'complete') await markDone(job.marks);
+}
+chrome.downloads.onChanged.addListener((d) => { if (d.state) dlTurn(() => dlSettle(d.id, d.state.current)).catch(() => {}); });
+// 「析」带上它回复的那条：页面上认出来了就用页面的（上一楼被折叠就取全文）；
+// 没认出来、而帖子自己几乎没内容（比如只回了个表情）时，用 FxTwitter 查它回复的是哪条，最多等 8 秒
+async function xParentFill(post, id) {
+  const pa = post.parent;
+  if (pa) {
+    if (pa.truncated && /^\d+$/.test(pa.id || '')) {
+      const f = await xFull(pa.id);
+      if (f && f.text.length > (pa.text || '').length) return { ...post, parent: { ...pa, text: f.text } };
+    }
+    return post;
+  }
+  const plain = String(post.text || '').replace(/https?:\/\/\S+/g, '').trim();
+  if (!/^\d+$/.test(id || '') || plain.length >= 80 || post.images?.length || post.quote || post.card) return post;
+  const { settings } = await chrome.storage.local.get('settings');
+  const up = await Promise.race([
+    (async () => { const t = await fxTweet(settings, id); return t?.replying_to_status ? fxTweet(settings, t.replying_to_status) : null; })(),
+    new Promise((res) => setTimeout(() => res(null), 8000)),
+  ]);
+  if (!up) return post;
+  const t = up.created_timestamp ? new Date(up.created_timestamp * 1000).toISOString() : '';
+  return { ...post, parent: { ...fxPost(up), rel: 'reply', time: t } };
+}
+// 「析」的提示词：折叠的帖子先取全文
+async function xAnalyzePrompt({ post, id, langName }) {
+  const q = post.quote;
+  const qEmpty = q && !q.text && !q.images?.length;
+  if ((post.truncated || q?.truncated || qEmpty) && /^\d+$/.test(id || '')) {
+    const f = await xFull(id);
+    if (f) {
+      if (post.truncated && f.text.length > (post.text || '').length) post = { ...post, text: f.text };
+      if (!post.images?.length) post = { ...post, images: f.images };
+      if (!q) post = { ...post, quote: f.quote };
+      else if (f.quote) post = { ...post, quote: { ...q, text: (q.truncated || qEmpty || post.truncated) && f.quote.text.length > (q.text || '').length ? f.quote.text : q.text, images: q.images?.length ? q.images : f.quote.images } };
+    }
+  }
+  post = await xParentFill(post, id);
+  const pics = xPics(post);
+  const prompt = `你是一位熟悉科技、政治、商业和网络文化的资深分析员。下面是一条 X（推特）帖子（附图已附上${post.parent ? '；它是一条回复，先附上了它回复的那条' : ''}）。请用${langName}帮读者看懂它：\n` +
+    `1. 一句话概括：这条帖子在说什么。\n2. 背景：涉及的人物、机构、事件和来龙去脉（你确定知道的才写；不确定的明确说"不确定"，不要编）。\n` +
+    `3. 要点与立场：作者的核心观点、态度、潜台词；如果是回复或引用，说清楚对方说了什么（内容在图里就先把图里的话讲明白）、在回应谁、分歧在哪。\n4. 值得注意：可能的夸大、误导、遗漏或需要核实的说法；对读者有什么影响。\n` +
+    `简洁、有信息量，总共不超过 400 字；用小标题和短列表，不要客套话。\n\n` + xPostText({ ...post, pics: pics.note });
+  return { prompt, images: pics.urls };
+}
+
+// 流式回复（SSE）：一段一段读出 {event, data}
+async function* sseEvents(res, signal) {
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  try {
+    for (;;) {
+      if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        let event = '', data = '';
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) event = line.slice(6).trim();
+          else if (line.startsWith('data:')) data += (data ? '\n' : '') + line.slice(5).replace(/^ /, '');
+        }
+        if (data) yield { event, data };
+      }
+    }
+  } finally { try { reader.cancel(); } catch (e) {} }
+}
+async function streamFail(res, who) {
+  const txt = await res.text().catch(() => '');
+  let d = null;
+  try { d = JSON.parse(txt); } catch (e) {}
+  const e = d?.error;
+  const err = new Error(who + '：' + ((e && ([e.code, e.message].filter((x) => x && typeof x === 'string').join('：') || e.type)) || txt.slice(0, 200) || 'HTTP ' + res.status));
+  err.status = res.status;
+  return err;
+}
+// Claude 边生成边回传：onText(这次新出的字)
+async function claudeStream(r, content, { maxTokens = 4000, effort = 'low' } = {}, onText, signal) {
+  const res = await fetch(r.url, {
+    method: 'POST', signal,
+    headers: { 'Content-Type': 'application/json', 'x-api-key': r.key, 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: r.model, max_tokens: maxTokens, stream: true, ...claudeEffort(r, effort), messages: [{ role: 'user', content }] }),
+  });
+  if (!res.ok) throw await streamFail(res, 'Claude');
+  let text = '', tok = 0;
+  for await (const { data } of sseEvents(res, signal)) {
+    let d; try { d = JSON.parse(data); } catch (e) { continue; }
+    if (d.type === 'message_start') tok += d.message?.usage?.input_tokens || 0;
+    else if (d.type === 'content_block_delta' && d.delta?.type === 'text_delta' && d.delta.text) { text += d.delta.text; onText(d.delta.text); }
+    else if (d.type === 'message_delta') { tok += d.usage?.output_tokens || 0; if (d.delta?.stop_reason === 'refusal') throw new Error('Claude 拒绝处理这条'); }
+    else if (d.type === 'error') throw new Error('Claude：' + (d.error?.message || d.error?.type || '出错'));
+  }
+  return { text: text.trim(), tok };
+}
+// 有的模型（MiniMax 等）把思考过程用 <think> 包着放在正文最前面：去掉
+const noThink = (t) => (/^\s*<(t(h(i(nk?)?)?)?)?$/.test(t) ? '' : String(t || '').replace(/^\s*<think>[\s\S]*?(<\/think>\s*|$)/, ''));
+// OpenAI 兼容接口边生成边回传
+async function compatStream(cfg, body, onText, signal) {
+  const res = await fetch(cfg.base + '/chat/completions', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key }, body: JSON.stringify({ ...body, stream: true }) });
+  if (!res.ok) throw await streamFail(res, '接口');
+  let raw = '', text = '', tok = 0;
+  for await (const { data } of sseEvents(res, signal)) {
+    if (data.trim() === '[DONE]') break;
+    let d; try { d = JSON.parse(data); } catch (e) { continue; }
+    if (d.error) throw new Error('接口：' + ([d.error.code, d.error.message].filter((x) => x && typeof x === 'string').join('：') || '出错'));
+    const t = d.choices?.[0]?.delta?.content;
+    if (t) { raw += t; const v = noThink(raw); if (v.length > text.length) onText(v.slice(text.length)); text = v; }
+    if (d.usage?.total_tokens) tok = d.usage.total_tokens;
+  }
+  return { text: text.trim(), tok };
+}
+const xVia = (r) => `${X_NAMES[r.id]} ${r.id === 'claude' ? r.model.replace(/^claude-/, '').replace(/-(\d+)-(\d+)$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase()) : r.cfg.model}`;
+// 和 xRun 一样按顺序换家，但每家都边生成边回传：
+//   emit({type:'start', via})  开始用这一家（换家时前面出的字作废，页面清空重来）
+//   emit({type:'delta', text}) 新出的字
+async function xRunStream(which, prompt, images, opts, emit, signal) {
+  const { settings } = await chrome.storage.local.get('settings');
+  const routes = await xRoutes(settings || {}, which);
+  const fails = [];
+  for (const r of routes) {
+    const via = xVia(r);
+    emit({ type: 'start', via, after: fails.length ? fails[fails.length - 1] : '' });
+    const ac = new AbortController();
+    const stopIt = () => ac.abort();
+    signal.addEventListener('abort', stopIt);
+    const timer = setTimeout(stopIt, 120000);
+    try {
+      const onText = (t) => emit({ type: 'delta', text: t });
+      let out;
+      if (r.id === 'claude') out = await claudeStream(r, xContent('claude', prompt, images), opts, onText, ac.signal);
+      else out = await compatAsk(r.cfg, prompt, images, (b) => compatStream(r.cfg, b, onText, ac.signal));
+      if (!out.text) throw new Error('返回是空的');
+      await addUsage('tl:x-' + r.id, out.tok);
+      return { text: out.text, via, switched: fails.length > 0 };
+    } catch (e) {
+      if (signal.aborted) throw new Error('已取消');
+      const msg = e.name === 'AbortError' ? '超时（120 秒）' : String(e.message);
+      if (TL_COOL_RE.test(msg) || [401, 402, 403, 429].includes(e.status)) await coolDown('tl-' + r.id);
+      fails.push(`${X_NAMES[r.id]}（${msg.slice(0, 80)}）`);
+    } finally { clearTimeout(timer); signal.removeEventListener('abort', stopIt); }
+  }
+  throw new Error('都没成功：' + fails.join('；'));
+}
+
+// ---------------- 「同」配音（回放提前翻译、自带字幕、已保存的字幕）----------------
+// 不复刻声音（2026-12-07 用户试听后定）：逐句听原声判断男女和大概年龄，从千问现成的音色里挑对应的，按字幕一句句合成
+// 实测（2026-12-07）：qwen3-tts-flash 一句 28 字 1.2～1.8 秒出第一块，男声音色 88～154Hz、女声 186～235Hz；每万字 0.8 元
+const DUB_TTS = 'qwen3-tts-flash';
+const DUB_LANG = { zh: 'Chinese', en: 'English', ja: 'Japanese', ko: 'Korean', es: 'Spanish', fr: 'French', de: 'German', ru: 'Russian', it: 'Italian', pt: 'Portuguese' };
+async function qwenTtsUrl() {
+  const { settings } = await chrome.storage.local.get('settings');
+  const key = settings?.keys?.qwen;
+  if (!key) throw new Error('「同」配音要千问 Key（设置页「API Key」里填）');
+  const q = settings.qwen || {};
+  const host = devUrl(settings, 'qwenAudio') ||
+    (q.workspaceId ? `https://${q.workspaceId}.${q.region || 'cn-beijing'}.maas.aliyuncs.com`
+      : q.region === 'ap-southeast-1' ? 'https://dashscope-intl.aliyuncs.com' : 'https://dashscope.aliyuncs.com');
+  return { url: host + '/api/v1/services/aigc/multimodal-generation/generation', key };
+}
+// 合成一句：流式取回 24kHz 16 位 PCM，拼好交给页面
+async function dubTts({ text, voice, lang }) {
+  text = String(text || '').trim().slice(0, 600);
+  if (!text || !voice) throw new Error('bad');
+  const { url, key } = await qwenTtsUrl();
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'X-DashScope-SSE': 'enable' },
+    body: JSON.stringify({ model: DUB_TTS, input: { text, voice, language_type: DUB_LANG[lang] || 'Auto' } }),
+  });
+  if (!res.ok) {
+    let m = await res.text().catch(() => '');
+    try { const j = JSON.parse(m); m = j.message || j.code || m; } catch (e) {}
+    throw new Error(`千问 ${res.status} ${String(m).slice(0, 160)}`);
+  }
+  const parts = [];
+  let usage = null, size = 0;
+  for await (const { data } of sseEvents(res)) {
+    let j;
+    try { j = JSON.parse(data); } catch (e) { continue; }
+    if (j.code && !j.output) throw new Error(`千问 ${j.code} ${String(j.message || '').slice(0, 160)}`);
+    const a = j.output?.audio?.data;
+    if (a) { const b = Uint8Array.from(atob(a), (c) => c.charCodeAt(0)); parts.push(b); size += b.length; }
+    if (j.usage) usage = j.usage;
+  }
+  const all = new Uint8Array(size);
+  let o = 0;
+  for (const b of parts) { all.set(b, o); o += b.length; }
+  let bin = '';
+  for (let i = 0; i < all.length; i += 0x8000) bin += String.fromCharCode.apply(null, all.subarray(i, i + 0x8000));
+  const sec = size / 48000;
+  addUsage('qwen-dub', +sec.toFixed(2)).catch(() => {});
+  addUsage('qwen-dub-chars', usage?.characters || text.length * 2).catch(() => {});
+  return { b64: btoa(bin), rate: 24000, sec };
+}
+// 每一句是谁说的、男是女、大概多大：一批几句（每句截一小段原声）一起让 Gemini 听，记下来，同一个视频再看不再问
+// 2026-12-07 用户反馈：整个视频只判断一次（或按音高分句）会把黄仁勋配成女声——参议员沃伦说得多、样本被她占满，
+// 播出来的音频按音高也常落在 200Hz 以上。所以改成逐句听，音高只在没有 Gemini Key 或调用失败时兜底（在页面那边）
+// 同一个视频里出现过的人记在 dubPeople，下次问的时候告诉 Gemini，让它沿用代号，同一个人才能一直用同一个音色
+const DUB_LABEL_MAX = 4000;
+async function dubLabel({ vkey, clips }) {
+  if (!vkey || typeof vkey !== 'string' || !Array.isArray(clips) || !clips.length || clips.length > 12) throw new Error('bad');
+  const { dubLab: memo = {}, dubPeople: ppl = {} } = await chrome.storage.local.get(['dubLab', 'dubPeople']);
+  const people = ppl[vkey] || [];
+  const byId = (id) => people.find((x) => x.id === id);
+  const out = clips.map((c) => { const m = memo[vkey + '|' + c.k]; return m ? { ...m, ...pinfo(byId(m.p)) } : null; });
+  const need = clips.map((c, i) => (out[i] || !c.wav ? -1 : i)).filter((i) => i >= 0);
+  if (!need.length) return out;
+  let k;
+  try { k = await geminiKey(); } catch (e) { return out; }
+  const known = people.length
+    ? '已经出现过的人：\n' + people.map((x) => `${x.id}：${x.g === 'male' ? '男' : '女'}，约 ${x.age} 岁`).join('\n') + '\n是这些人就沿用他们的代号；新出现的人用没用过的字母。'
+    : '还没有已知的人，代号从 A 开始。';
+  const parts = [{ text: `下面是同一个视频里按顺序截出的 ${need.length} 段原声，每段基本只有一个人在说话。只凭嗓音判断每段说话人的性别和大概年龄（别按说的内容猜），再给说话人一个代号：同一个人用同一个字母。\n${known}` }];
+  need.forEach((i, n) => {
+    // 不给字幕：实测带上字幕时，沃伦转述老黄的话（「We performed an internal…」「You said you'd quote…」）被判成男的
+    parts.push({ text: `第 ${n + 1} 段：` });
+    parts.push({ inlineData: { mimeType: 'audio/wav', data: clips[i].wav } });
+  });
+  let arr, err = '';
+  // 先用 3.8 Flash（低思考）；忙（503）、超过 15 秒没回，换 3.5 Flash-Lite（2026-12-08 实测 Google 很挤时 3.8 Flash 连着 503，
+  // Flash-Lite 一批 7 句 6～11 秒）。都不行就交回页面按音高兜底，别让配音卡住等 90 秒
+  for (const [model, level] of [['gemini-3.8-flash', 'low'], ['gemini-3.5-flash-lite', 'minimal']]) {
+    try {
+      const r = await gpost(`models/${model}:generateContent`, {
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: { type: 'ARRAY', items: { type: 'OBJECT', properties: { n: { type: 'INTEGER' }, speaker: { type: 'STRING' }, gender: { type: 'STRING', enum: ['male', 'female'] }, age: { type: 'INTEGER' } }, required: ['n', 'speaker', 'gender', 'age'] } },
+          thinkingConfig: { thinkingLevel: level },
+        },
+      }, { ...k, timeout: 15000 });
+      arr = JSON.parse(r.candidates[0].content.parts.map((x) => x.text || '').join(''));
+      addUsage('dub-who', 1).catch(() => {});
+      break;
+    } catch (e) { err += `${model}: ${String(e.message).slice(0, 60)}；`; console.warn('dub.label', model, e.message); }
+  }
+  if (!arr) return { labels: out, err };
+  if (!Array.isArray(arr)) return out;
+  await withLock('__dublab', async () => {
+    const st = await chrome.storage.local.get(['dubLab', 'dubPeople']);
+    const m = st.dubLab || {}, pp = st.dubPeople || {};
+    const list = pp[vkey] || (pp[vkey] = []);
+    const nextId = () => { for (let i = 0; ; i++) { const id = i < 26 ? String.fromCharCode(65 + i) : 'P' + i; if (!list.some((x) => x.id === id)) return id; } };
+    const rename = {};
+    need.forEach((i, n) => {
+      const a = arr.find((x) => x && x.n === n + 1) || arr[n];
+      if (!a || (a.gender !== 'male' && a.gender !== 'female')) return;
+      const age = Number.isFinite(a.age) ? Math.max(3, Math.min(95, a.age)) : null;
+      let id = String(a.speaker || '').trim().slice(0, 4) || '?';
+      let p = list.find((x) => x.id === id);
+      // 说是老代号、性别却对不上：当成新的人（代号别搞混了）
+      if (p && p.g !== a.gender) { const kk = id + a.gender; id = rename[kk] || (rename[kk] = nextId()); p = list.find((x) => x.id === id); }
+      // 新代号、但已经有同性别年龄相近（差 15 岁以内）的人：算同一个人（实测 Gemini 会把同一个人拆成两个代号，配音就像换了人）
+      if (!p) p = list.find((x) => x.g === a.gender && Math.abs(x.age - (age ?? x.age)) <= 15);
+      if (!p) { p = { id: id === '?' ? nextId() : id, g: a.gender, age: age ?? 40, q: String(clips[i].text || '').slice(0, 40), new: 1 }; list.push(p); }
+      m[vkey + '|' + clips[i].k] = { g: a.gender, age, p: p.id };
+      out[i] = { g: a.gender, age, p: p.id, ...pinfo(p) };
+    });
+    for (const x of list) delete x.new;
+    const keys = Object.keys(m);
+    if (keys.length > DUB_LABEL_MAX) for (const kk of keys.slice(0, keys.length - DUB_LABEL_MAX)) delete m[kk];
+    const vk = Object.keys(pp);
+    if (vk.length > 300) for (const kk of vk.slice(0, vk.length - 300)) delete pp[kk];
+    await chrome.storage.local.set({ dubLab: m, dubPeople: pp });
+  });
+  return out;
+}
+const pinfo = (p) => (p ? { pg: p.g, page: p.age } : {});
+
+// 「析」走长连接，边生成边发给页面；页面关掉分析框（断开连接）就停止生成
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'xls-xanalyze') return;
+  const ac = new AbortController();
+  let closed = false;
+  port.onDisconnect.addListener(() => { closed = true; ac.abort(); });
+  const send = (m) => { if (!closed) try { port.postMessage(m); } catch (e) {} };
+  port.onMessage.addListener(async (msg) => {
+    try {
+      const { prompt, images } = await xAnalyzePrompt(msg);
+      const r = await xRunStream('an', prompt, images, { maxTokens: 3000, effort: 'medium' }, send, ac.signal);
+      send({ type: 'done', ...r });
+    } catch (e) { send({ type: 'error', error: e.message || String(e) }); }
+  });
+});
+
+const handlers = {
+  'x.translate': (msg) => xTranslate(msg),
+  'x.edit': (msg) => xEdit(msg),
+  'x.ctxWarm': (msg) => xCtxWarm(msg),
+  'x.copy': (msg) => xCopy(msg),
+  'x.media': (msg) => xMedia(msg),
+  'x.save': (msg) => xSave(msg),
+  'x.done': (msg) => dlTurn(() => markDone(msg.marks)),
+  'cache.get': ({ key }) => getTrack(key),
+  'cache.putCue': ({ key, info, kind, cue }) => upsert(key, info, (rec) => {
+    const arr = rec[kind] || (rec[kind] = []);
+    const i = arr.findIndex((c) => c.id === cue.id);
+    if (i >= 0) arr[i] = cue; else arr.push(cue);
+    arr.sort((a, b) => a.s - b.s);
+  }),
+  'cache.setCovered': ({ key, info, covered }) => upsert(key, info, (rec) => { rec.covered = mergeRanges([...(rec.covered || []), ...covered]); }),
+  'cache.list': () => tx('readonly', async (s, set) => {
+    const all = await reqP(s.getAll());
+    set(all.map((r) => ({
+      key: r.key, title: r.title, url: r.url, lang: r.lang, provider: r.provider, live: r.live,
+      updatedAt: r.updatedAt, nSrc: (r.src || []).length, nTgt: (r.tgt || []).length,
+      coveredSec: Math.round((r.covered || []).reduce((a, [x, y]) => a + (y - x), 0)),
+    })).sort((a, b) => b.updatedAt - a.updatedAt));
+  }),
+  'cache.all': () => tx('readonly', async (s, set) => set(await reqP(s.getAll()))), // 全部导出成一个文件（设置页）
+  'cache.delete': ({ key }) => tx('readwrite', (s) => { s.delete(key); }),
+  'cache.clear': () => tx('readwrite', (s) => { s.clear(); }),
+  'usage.add': ({ provider, sec }) => addUsage(provider, sec),
+  'la.process': (msg) => laProcess(msg),
+  'vision.hardsub': (msg) => hardSubs(msg),
+  'dub.label': (msg) => dubLabel(msg),
+  'dub.tts': (msg) => dubTts(msg),
+  'cc.translate': (msg) => ccTranslate(msg),
+  'tl.order': (msg) => tlOrder(msg),
+  'live.tl': async ({ text, langName, context = [] }) => {
+    const { settings } = await chrome.storage.local.get('settings');
+    const r = await translateSents([{ t: text }], langName, context, settings);
+    return { text: r.tr[0] || '', via: r.via, cid: r.cid, switched: r.switched, why: r.why };
+  },
+  'page.state': (msg) => pageState(msg),
+  'page.toggle': (msg) => pageToggle(msg),
+  'page.tabAudio': async ({ tabId }) => (await tabToggle({ id: tabId })) || {},
+  // 设置页测「其他模型」：真的问一句，地址、Key、模型三样都对才算通
+  'compat.test': async ({ settings }) => {
+    const cfg = compatCfg(settings), body = { model: cfg.model, messages: [{ role: 'user', content: '回复一个字：好' }] };
+    try { await compatPost(cfg, { ...cfg.extra, ...body }); } catch (e) { if (e.status !== 400 && e.status !== 422) throw e; await compatPost(cfg, body); }
+    return { ok: true };
+  },
+  'keys.import': async () => ({ n: (await importLocalKeys()) || 0 }), // 打开小窗时：备份文件里新加的 Key 马上生效
+  'tier.status': (msg) => tierStatus(msg),
+  'tier.check': (msg) => tierCheck(msg),
+  'tier.mark': ({ tier, cid, msg, status }) => markBad(tier, cid, msg, status),
+  'tier.good': ({ tier, cid }) => markGood(tier, cid),
+  'cache.putCues': ({ key, info, cues, covered }) => upsert(key, info, (rec) => {
+    for (const { kind, cue } of cues) {
+      const arr = rec[kind] || (rec[kind] = []);
+      const i = arr.findIndex((c) => c.id === cue.id);
+      if (i >= 0) arr[i] = cue; else arr.push(cue);
+    }
+    rec.src.sort((a, b) => a.s - b.s); rec.tgt.sort((a, b) => a.s - b.s);
+    if (covered) rec.covered = mergeRanges([...(rec.covered || []), ...covered]);
+  }),
+  'dnr.arm': ({ provider, url }, sender) => arm(sender.tab.id, provider, url),
+  'dnr.disarm': ({ id }) => disarm(id),
+  // 离屏页面转来的 PCM 块：交给订阅它的那个页面（页面已经没了就退订）
+  'tabaudio.fwd': ({ msg }) => {
+    const port = tabPorts.get(msg.subId);
+    if (port) port.postMessage(msg);
+    else hasOffscreen().then((h) => h && offscreen({ type: 'cap.unsub', subId: msg.subId })).catch(() => {});
+  },
+  // YouTube：这个视频自带哪些字幕（播放器的数据只在网页自己的环境里读得到）
+  'page.captions': async (_, sender) => {
+    if (!sender.tab) return null;
+    const [r] = await chrome.scripting.executeScript({
+      target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] },
+      world: 'MAIN',
+      func: () => {
+        try {
+          // B 站：页面数据里的 CC 字幕列表（ai-zh 这种是 AI 自动生成的）；分 P 时只认当前这一 P
+          if (/(^|\.)bilibili\.com$/.test(location.hostname)) {
+            const st = window.__INITIAL_STATE__, vd = st?.videoData;
+            const bv = (location.pathname.match(/\/video\/(BV\w+)/) || [])[1];
+            const p = Number(new URLSearchParams(location.search).get('p') || 1);
+            if (!vd || !bv || vd.bvid !== bv || Number(st.p || 1) !== p) return null;
+            return { id: bv + ':' + p, langs: (vd.subtitle?.list || []).map((x) => (/^ai-/.test(x.lan) ? x.lan.slice(3) + ':auto' : x.lan)) };
+          }
+          const r = document.querySelector('#movie_player')?.getPlayerResponse?.();
+          const t = r?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+          const at = r?.captions?.playerCaptionsTracklistRenderer?.audioTracks?.[0];
+          return { id: r?.videoDetails?.videoId || '', live: !!r?.videoDetails?.isLive, langs: t.map((x) => x.languageCode + (x.kind === 'asr' ? ':auto' : '')),
+            def: at && at.defaultCaptionTrackIndex != null && t[at.defaultCaptionTrackIndex] ? t[at.defaultCaptionTrackIndex].languageCode + (t[at.defaultCaptionTrackIndex].kind === 'asr' ? ':auto' : '') : null };
+        } catch (e) { return null; }
+      },
+    });
+    return (r && r.result) || null;
+  },
+  // 取视频自带字幕的内容（YouTube / B 站）：在网页自己的环境里用网页的登录状态去取
+  // YouTube 取字幕要带播放器的令牌（pot）：用播放器自己取过的字幕地址（没取过就临时打开一下字幕，让它去取），换成要的语言再取一次
+  // 返回 {cues: [{s, e, t, ws: [[词, 开始秒]] | null}]} 或 {error}
+  'page.ccData': async ({ lang }, sender) => {
+    if (!sender.tab) return null;
+    const [r] = await chrome.scripting.executeScript({
+      target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] },
+      world: 'MAIN',
+      args: [lang],
+      func: async (lang) => {
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        try {
+          const auto = /:auto$/.test(lang), lc = lang.replace(/:auto$/, '');
+          if (/(^|\.)bilibili\.com$/.test(location.hostname)) {
+            const st = window.__INITIAL_STATE__, vd = st?.videoData;
+            const p = Number(st?.p || 1);
+            const cid = vd?.pages?.[p - 1]?.cid || vd?.cid;
+            if (!vd || !cid) return { error: '读不到 B 站视频信息' };
+            const j = await (await fetch(`https://api.bilibili.com/x/player/wbi/v2?bvid=${vd.bvid}&cid=${cid}`, { credentials: 'include' })).json();
+            const subs = j?.data?.subtitle?.subtitles || [];
+            const sub = subs.find((x) => x.lan === (auto ? 'ai-' + lc : lc)) || subs.find((x) => x.lan.replace(/^ai-/, '') === lc);
+            let url = sub?.subtitle_url;
+            if (!url) return { error: 'B 站没给字幕地址（AI 字幕可能要登录）' };
+            if (url.startsWith('//')) url = 'https:' + url;
+            const b = await (await fetch(url)).json();
+            return { cues: (b.body || []).map((x) => ({ s: x.from, e: x.to, t: x.content, ws: null })) };
+          }
+          const pl = document.querySelector('#movie_player');
+          const pr = pl?.getPlayerResponse?.();
+          const vid = pr?.videoDetails?.videoId;
+          if (!vid) return { error: '读不到 YouTube 播放器' };
+          const tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+          const tr = tracks.find((x) => x.languageCode === lc && (x.kind === 'asr') === auto);
+          if (!tr) return { error: '没有这条字幕：' + lang };
+          const pick = () => [...(window.__xlsTT || []), ...performance.getEntriesByType('resource').map((e) => e.name)].reverse()
+            .find((n) => n.includes('/api/timedtext') && n.includes('pot=') && new URL(n, location.href).searchParams.get('v') === vid);
+          let u = pick();
+          if (!u) {
+            // 播放器还没取过字幕：临时打开这条字幕让它去取，取到后恢复原样
+            const was = pl.getOption?.('captions', 'track');
+            const wasOn = !!(was && was.languageCode);
+            try { pl.loadModule('captions'); pl.setOption('captions', 'track', { languageCode: lc, ...(auto ? { kind: 'asr' } : {}) }); } catch (e) {}
+            for (let i = 0; i < 24 && !(u = pick()); i++) await sleep(250);
+            try { if (wasOn) pl.setOption('captions', 'track', was); else pl.unloadModule('captions'); } catch (e) {}
+          }
+          if (!u) return { error: 'YouTube 没让取字幕' };
+          const url = new URL(u, location.href), own = new URL(tr.baseUrl, location.href);
+          for (const k of ['lang', 'kind', 'name', 'tlang']) url.searchParams.delete(k);
+          for (const k of ['lang', 'kind', 'name']) if (own.searchParams.has(k)) url.searchParams.set(k, own.searchParams.get(k));
+          url.searchParams.set('fmt', 'json3');
+          const txt = await (await fetch(url, { credentials: 'include' })).text();
+          if (!txt) return { error: 'YouTube 返回了空字幕' };
+          const j = JSON.parse(txt);
+          const cues = [];
+          for (const ev of j.events || []) {
+            if (!ev.segs) continue;
+            const s = (ev.tStartMs || 0) / 1000, e = s + (ev.dDurationMs || 0) / 1000;
+            const t = ev.segs.map((x) => x.utf8 || '').join('');
+            if (!t.trim()) continue;
+            const ws = auto ? ev.segs.filter((x) => (x.utf8 || '').trim()).map((x) => [x.utf8.trim(), s + (x.tOffsetMs || 0) / 1000]) : null;
+            cues.push({ s, e, t, ws });
+          }
+          return { cues };
+        } catch (e) { return { error: String(e && e.message || e) }; }
+      },
+    });
+    return (r && r.result) || { error: '取字幕失败' };
+  },
+  // 一个标签页同时只翻一个视频：通知这个标签页里的所有 frame，除了发起的那个都停下
+  'session.claim': ({ frame }, sender) => {
+    if (sender.tab) chrome.tabs.sendMessage(sender.tab.id, { type: 'session.yield', keep: frame }).catch(() => {});
+  },
+};
+
+// 整页取声音的订阅走长连接：页面刷新、iframe 被移走时连接自动断开，这边跟着退订
+const tabPorts = new Map(); // subId → port
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'xls-tabaudio' || !port.sender.tab) return;
+  const tabId = port.sender.tab.id, frameId = port.sender.frameId;
+  let subId = null;
+  port.onMessage.addListener(async (m) => {
+    try {
+      if (m.type === 'sub') {
+        subId = m.subId;
+        tabPorts.set(subId, port);
+        const r = (await hasOffscreen()) ? await offscreen({ type: 'cap.sub', tabId, frameId, subId, rate: m.rate }) : { ok: false };
+        port.postMessage({ type: r && r.ok ? 'ok' : 'fail' });
+      } else if (m.type === 'active' && subId) {
+        if (await hasOffscreen()) await offscreen({ type: 'cap.active', subId, on: !!m.on });
+      } else if (m.type === 'dub' && subId) {
+        offscreen({ type: 'cap.dub', tabId, b64: m.b64, rate: m.rate }).catch(() => {});
+      } else if (m.type === 'duck' && subId) {
+        if (await hasOffscreen()) await offscreen({ type: 'cap.duck', tabId, on: !!m.on });
+      }
+    } catch (e) { try { port.postMessage({ type: 'fail', error: e.message }); } catch {} }
+  });
+  port.onDisconnect.addListener(() => {
+    if (!subId) return;
+    tabPorts.delete(subId);
+    hasOffscreen().then((h) => h && offscreen({ type: 'cap.unsub', subId })).catch(() => {});
+  });
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const h = handlers[msg && msg.type];
+  if (!h) return false;
+  Promise.resolve()
+    .then(() => h(msg, sender))
+    .then((r) => sendResponse(r === undefined ? { ok: true } : r))
+    .catch((e) => sendResponse({ error: e.message || String(e) }));
+  return true;
+});
+
+// ---------------- 整页取声音（tabCapture） ----------------
+// 只有用户点了工具栏图标（或按快捷键）以后，Chrome 才允许取这个标签页的声音。
+// 取到的声音在离屏页面里处理：照常放给用户听，同时转成 PCM 块给页面里的字幕。
+const OFFSCREEN = 'offscreen/offscreen.html';
+async function hasOffscreen() {
+  const ctx = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [chrome.runtime.getURL(OFFSCREEN)] });
+  return ctx.length > 0;
+}
+let creating = null;
+async function ensureOffscreen() {
+  if (await hasOffscreen()) return;
+  creating = creating || chrome.offscreen.createDocument({ url: OFFSCREEN, reasons: ['USER_MEDIA'], justification: '取标签页的声音做实时字幕' }).finally(() => { creating = null; });
+  await creating;
+}
+async function offscreen(msg) {
+  const r = await chrome.runtime.sendMessage({ target: 'offscreen', ...msg });
+  if (r && r.error) throw new Error(r.error);
+  return r;
+}
+const inFrames = (tabId, func, frameIds, args = []) => chrome.scripting.executeScript({ target: frameIds ? { tabId, frameIds } : { tabId, allFrames: true }, func, args })
+  .catch(() => []);
+
+async function tabToggle(tab) {
+  if (!tab || tab.id == null) return;
+  const tabId = tab.id;
+  // 各 frame 的情况：有没有在翻译、最大的视频多大
+  const probes = (await inFrames(tabId, () => globalThis.XLS?.tabAudio?.probe() || null)).filter((r) => r.result);
+  if (probes.some((r) => r.result.active)) {
+    // 正在翻译：停下，并放掉整页取声音
+    await inFrames(tabId, () => globalThis.XLS?.tabAudio?.end());
+    if (await hasOffscreen()) await offscreen({ type: 'cap.stop', tabId }).catch(() => {});
+    return;
+  }
+  const best = probes.sort((a, b) => b.result.score - a.result.score)[0];
+  if (!best || !best.result.score) {
+    await chrome.action.openPopup?.().catch(() => {}); // 用快捷键时：弹出小窗，里面写着没找到视频
+    return { noVideo: true };
+  }
+  try {
+    await ensureOffscreen();
+    const has = (await offscreen({ type: 'cap.has', tabId })).has;
+    if (!has) {
+      const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+      await offscreen({ type: 'cap.start', tabId, streamId });
+    }
+  } catch (e) {
+    const text = '整页取声音失败：' + (e.message || e);
+    await inFrames(tabId, (t) => globalThis.XLS?.tabAudio?.notice(t), [best.frameId], [text]);
+    return;
+  }
+  const [r] = await inFrames(tabId, () => globalThis.XLS?.tabAudio?.begin(), [best.frameId]);
+  // 交给页面失败（播放器刚好被换掉之类）：马上放掉整页取声音
+  if (!r || !r.result) await offscreen({ type: 'cap.stop', tabId }).catch(() => {});
+}
+
+// ---- 点工具栏图标弹出的小窗（popup/）----
+// 这个标签页能不能翻：ready = 页面里有插件脚本（没有就是浏览器自带页面，或装插件前就开着、要刷新）
+async function pageState({ tabId }) {
+  const fr = (await inFrames(tabId, () => globalThis.XLS?.tabAudio?.probe() || null)).filter((r) => r.result);
+  return { ready: fr.length > 0, video: fr.some((r) => r.result.score > 0), active: fr.some((r) => r.result.active) };
+}
+// 和点视频上的「译」一样：开始或停止
+async function pageToggle({ tabId }) {
+  const fr = (await inFrames(tabId, () => globalThis.XLS?.tabAudio?.probe() || null)).filter((r) => r.result);
+  if (fr.some((r) => r.result.active)) { tabToggle({ id: tabId }).catch(() => {}); return { on: false }; } // 收尾要一两秒，不让小窗干等
+  const best = fr.sort((a, b) => b.result.score - a.result.score)[0];
+  if (!best?.result.score) return { noVideo: true };
+  await inFrames(tabId, () => { globalThis.XLS?.tabAudio?.start(); }, [best.frameId]);
+  return { on: true };
+}
+globalThis.__xlsTabToggle = tabToggle; // 自动测试用（测试里没法点工具栏图标）
+chrome.commands.onCommand.addListener((cmd, tab) => { if (cmd === 'toggle-tab-audio') tabToggle(tab); });
+chrome.tabs.onRemoved.addListener(async (tabId) => { if (await hasOffscreen()) offscreen({ type: 'cap.stop', tabId }).catch(() => {}); });
