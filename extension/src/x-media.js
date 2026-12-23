@@ -1,5 +1,6 @@
 // X 帖子「下」：把一条帖子（连引用帖）里的图片和视频列成下载清单。full 是 FxTwitter 返回的 tweet（取不到就是 null），post 是页面上读到的（xposts.js 的 readPost）
 // 只认 X 自己放图片、视频的两个域名
+const T = (zh, en) => (globalThis.T ? globalThis.T(zh, en) : zh); // 界面语言（i18n.js）；单元测试里没有就用中文
 export const mediaUrlOk = (u) => /^https:\/\/(video|pbs)\.twimg\.com\//.test(String(u || ''));
 
 // 图片换成原图：name=orig（页面上的是 small、medium 这类缩小过的）；页面上用的 webp 换成 jpg，存下来哪都能打开
@@ -34,9 +35,9 @@ export function mediaPlan({ post = {}, full = null, id = '' }) {
   };
   const own = pick(full, post), quo = pick(full?.quote, post.quote);
   const all = [...own.got, ...quo.got.map((m) => ({ ...m, quote: true }))].filter((m, i, a) => a.findIndex((x) => x.url === m.url) === i);
-  const base = [clean(post.author || full?.author?.name, 20), clean(post.text || full?.text, 40) || clean(id, 20)].filter(Boolean).join('_') || 'X帖子';
+  const base = [clean(post.author || full?.author?.name, 20), clean(post.text || full?.text, 40) || clean(id, 20)].filter(Boolean).join('_') || T('X帖子', 'X-post');
   return {
-    files: all.map((m, i) => ({ url: m.url, video: m.video, key: mediaKey(m.url), name: `${base}${all.length > 1 ? '_' + (i + 1) : ''}${m.quote ? '_引用' : ''}.${extOf(m.url, m.video)}` })),
+    files: all.map((m, i) => ({ url: m.url, video: m.video, key: mediaKey(m.url), name: T(`${base}${all.length > 1 ? '_' + (i + 1) : ''}${m.quote ? '_引用' : ''}.${extOf(m.url, m.video)}`, `${base}${all.length > 1 ? '_' + (i + 1) : ''}${m.quote ? '_quote' : ''}.${extOf(m.url, m.video)}`) })),
     missed: own.missed + quo.missed,
     base,
   };

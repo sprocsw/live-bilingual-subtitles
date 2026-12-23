@@ -11,42 +11,47 @@
 // 限流、这个模型用不了只记在这一档的这一个候选上。
 (() => {
   const R = (globalThis.XLSRoute = {});
+  const T = globalThis.T || ((zh) => zh); // 单元测试里没有 i18n.js：用中文
+  // 给人看的名字、价钱都在这几张表里：换界面语言时重新生成一遍
+  const tables = [];
+  const table = (fn) => { tables.push(fn); fn(); };
+  globalThis.XLSI18N?.onChange(() => tables.forEach((fn) => fn()));
 
-  R.TIERS = {
-    text: { name: '只翻文字', desc: '视频自带原文字幕时直接翻字幕；回放、直播听写出来的原文也由它翻' },
-    replay: { name: '回放：提前听写 + 翻文字', desc: '读播放器缓冲好的后面几十秒声音，先听写（带每个词的时间、分说话人）再翻' },
-    live: { name: '直播只看字幕：实时听写 + 翻文字', desc: '一边听一边出原文，说完一句交给「只翻文字」那一档去翻' },
-    voice: { name: '直播要听译文语音：同传', desc: '开了「同」时用：原文、译文和译文语音一起出' },
-  };
+  table(() => { R.TIERS = {
+    text: { name: T('只翻文字', 'Text translation'), desc: T('视频自带原文字幕时直接翻字幕；回放、直播听写出来的原文也由它翻', 'Translates the subtitles a video already has; also translates what gets transcribed from recorded videos and live streams') },
+    replay: { name: T('回放：提前听写 + 翻文字', 'Recorded videos: transcribe ahead, then translate'), desc: T('读播放器缓冲好的后面几十秒声音，先听写（带每个词的时间、分说话人）再翻', 'Reads the next few dozen seconds of audio the player has buffered, transcribes it (word timings and speakers included), then translates') },
+    live: { name: T('直播只看字幕：实时听写 + 翻文字', 'Live, subtitles only: transcribe as it plays, then translate'), desc: T('一边听一边出原文，说完一句交给「只翻文字」那一档去翻', 'Shows the original as it is spoken; each finished sentence goes to “Text translation”') },
+    voice: { name: T('直播要听译文语音：同传', 'Live with voice: simultaneous interpretation'), desc: T('开了「同」时用：原文、译文和译文语音一起出', 'Used when “Dub” is on: original text, translation and translated voice together') },
+  }; });
 
   // 候选：cred = 用哪把 Key（同一把 Key 坏了，各档一起避开）；provider = 网页里用哪个适配器连（providers.js）
   // 顺序就是「自动换」的顺序：大体上免费、便宜的在前
-  R.CANDS = {
+  table(() => { R.CANDS = {
     text: [
-      { id: 'gemini-free', name: 'Gemini 免费层', short: 'Gemini免费', cred: 'gemini-free', price: '免费' },
-      { id: 'openai', name: 'OpenAI（gpt-6-luna）', short: 'OpenAI', cred: 'openai', price: '一批约 $0.001' },
-      { id: 'claude', name: 'Claude（Sonnet 5.5）', short: 'Claude', cred: 'claude', price: '一批约 $0.004' },
-      { id: 'gemini-credit', name: 'Gemini 付费 Key', short: 'Gemini', cred: 'gemini-tl', price: '按量付费；账号里有赠金就先扣赠金' },
-      { id: 'qwen', name: '千问（qwen3.8-flash）', short: '千问', cred: 'qwen', price: '很便宜' },
-      { id: 'compat', name: '其他模型（DeepSeek、Kimi 等）', short: '其他模型', cred: 'compat', price: '看那家的价钱' },
+      { id: 'gemini-free', name: T('Gemini 免费层', 'Gemini free tier'), short: T('Gemini免费', 'Gemini free'), cred: 'gemini-free', price: T('免费', 'Free') },
+      { id: 'openai', name: T('OpenAI（gpt-6-luna）', 'OpenAI (gpt-6-luna)'), short: 'OpenAI', cred: 'openai', price: T('一批约 $0.001', 'About $0.001 per batch') },
+      { id: 'claude', name: T('Claude（Sonnet 5.5）', 'Claude (Sonnet 5.5)'), short: 'Claude', cred: 'claude', price: T('一批约 $0.004', 'About $0.004 per batch') },
+      { id: 'gemini-credit', name: T('Gemini 付费 Key', 'Gemini paid key'), short: 'Gemini', cred: 'gemini-tl', price: T('按量付费；账号里有赠金就先扣赠金', 'Pay as you go; any credits on the account are used first') },
+      { id: 'qwen', name: T('千问（qwen3.8-flash）', 'Qwen (qwen3.8-flash)'), short: T('千问', 'Qwen'), cred: 'qwen', price: T('很便宜', 'Very cheap') },
+      { id: 'compat', name: T('其他模型（DeepSeek、Kimi 等）', 'Other models (DeepSeek, Kimi, etc.)'), short: T('其他模型', 'Other model'), cred: 'compat', price: T('看那家的价钱', 'Depends on the provider') },
     ],
     replay: [
-      { id: 'gemini-free', name: 'Gemini Transcribe 1（免费层）', short: 'Gemini免费', cred: 'gemini-free', price: '免费（数据会被 Google 用于改进产品）' },
-      { id: 'gemini-paid', name: 'Gemini Transcribe 1（付费 Key）', short: 'Gemini', cred: 'gemini-paid', price: '约 $0.003/分钟' },
+      { id: 'gemini-free', name: T('Gemini Transcribe 1（免费层）', 'Gemini Transcribe 1 (free tier)'), short: T('Gemini免费', 'Gemini free'), cred: 'gemini-free', price: T('免费（数据会被 Google 用于改进产品）', 'Free (Google may use the data to improve its products)') },
+      { id: 'gemini-paid', name: T('Gemini Transcribe 1（付费 Key）', 'Gemini Transcribe 1 (paid key)'), short: 'Gemini', cred: 'gemini-paid', price: T('约 $0.003/分钟', 'About $0.003/min') },
     ],
     live: [
-      { id: 'gemini-free', provider: 'gemini-asr', name: 'Gemini Transcribe Live 1（免费层）', short: 'Gemini免费', cred: 'gemini-free', price: '免费（数据会被 Google 用于改进产品）' },
-      { id: 'qwen', provider: 'qwen-asr', name: '千问 qwen3-asr-flash-realtime', short: '千问', cred: 'qwen', price: '约 ¥0.02/分钟' },
-      { id: 'gemini-paid', provider: 'gemini-asr', name: 'Gemini Transcribe Live 1（付费 Key）', short: 'Gemini', cred: 'gemini-paid', price: '约 $0.0064/分钟' },
-      { id: 'openai', provider: 'openai-asr', name: 'OpenAI gpt-live-transcribe', short: 'OpenAI', cred: 'openai', price: '$0.017/分钟' },
+      { id: 'gemini-free', provider: 'gemini-asr', name: T('Gemini Transcribe Live 1（免费层）', 'Gemini Transcribe Live 1 (free tier)'), short: T('Gemini免费', 'Gemini free'), cred: 'gemini-free', price: T('免费（数据会被 Google 用于改进产品）', 'Free (Google may use the data to improve its products)') },
+      { id: 'qwen', provider: 'qwen-asr', name: T('千问 qwen3-asr-flash-realtime', 'Qwen qwen3-asr-flash-realtime'), short: T('千问', 'Qwen'), cred: 'qwen', price: T('约 ¥0.02/分钟', 'About ¥0.02/min') },
+      { id: 'gemini-paid', provider: 'gemini-asr', name: T('Gemini Transcribe Live 1（付费 Key）', 'Gemini Transcribe Live 1 (paid key)'), short: 'Gemini', cred: 'gemini-paid', price: T('约 $0.0064/分钟', 'About $0.0064/min') },
+      { id: 'openai', provider: 'openai-asr', name: 'OpenAI gpt-live-transcribe', short: 'OpenAI', cred: 'openai', price: T('$0.017/分钟', '$0.017/min') },
     ],
     voice: [
-      { id: 'gemini-free', provider: 'gemini', name: 'Gemini 4 Live Translate（免费层）', short: 'Gemini免费', cred: 'gemini-free', price: '免费（数据会被 Google 用于改进产品）' },
-      { id: 'qwen', provider: 'qwen', name: '千问同传 qwen3.8-livetranslate', short: '千问同传', cred: 'qwen', price: '只出文字约 ¥0.06/分钟；能跟着说话人换男女声' },
-      { id: 'gemini-paid', provider: 'gemini', name: 'Gemini 4 Live Translate（付费 Key）', short: 'Gemini同传', cred: 'gemini-paid', price: '只出文字约 $0.006/分钟，出语音约 $0.037/分钟' },
-      { id: 'openai', provider: 'openai', name: 'OpenAI gpt-realtime-translate', short: 'OpenAI同传', cred: 'openai', price: '约 $0.05/分钟（含原文转写）' },
+      { id: 'gemini-free', provider: 'gemini', name: T('Gemini 4 Live Translate（免费层）', 'Gemini 4 Live Translate (free tier)'), short: T('Gemini免费', 'Gemini free'), cred: 'gemini-free', price: T('免费（数据会被 Google 用于改进产品）', 'Free (Google may use the data to improve its products)') },
+      { id: 'qwen', provider: 'qwen', name: T('千问同传 qwen3.8-livetranslate', 'Qwen qwen3.8-livetranslate'), short: T('千问同传', 'Qwen Live'), cred: 'qwen', price: T('只出文字约 ¥0.06/分钟；能跟着说话人换男女声', 'Text only: about ¥0.06/min; the voice can match each speaker’s gender') },
+      { id: 'gemini-paid', provider: 'gemini', name: T('Gemini 4 Live Translate（付费 Key）', 'Gemini 4 Live Translate (paid key)'), short: T('Gemini同传', 'Gemini Live'), cred: 'gemini-paid', price: T('只出文字约 $0.006/分钟，出语音约 $0.037/分钟', 'Text only: about $0.006/min; with voice: about $0.037/min') },
+      { id: 'openai', provider: 'openai', name: 'OpenAI gpt-realtime-translate', short: T('OpenAI同传', 'OpenAI Live'), cred: 'openai', price: T('约 $0.05/分钟（含原文转写）', 'About $0.05/min (transcription included)') },
     ],
-  };
+  }; });
   R.cand = (tier, id) => (R.CANDS[tier] || []).find((c) => c.id === id);
   R.DEFAULT_TIERS = () => ({ text: { mode: 'auto', pick: '', off: [] }, replay: { mode: 'auto', pick: '', off: [] }, live: { mode: 'auto', pick: '', off: [] }, voice: { mode: 'auto', pick: '', off: [] } });
   R.tierCfg = (s, tier) => ({ mode: 'auto', pick: '', off: [], ...(s?.tiers?.[tier] || {}) });
@@ -75,16 +80,16 @@
     // 按分钟、按天的配额（Gemini 免费层也会说 "exceeded your current quota"，但带着配额名）
     if (/Quota exceeded for metric|free_tier_(requests|input)|per.?(minute|day)|RATE_LIMIT/i.test(m)) return 'rate';
     // 连接一建立就断（1006）：浏览器不给原因，Key 不对、网络不通都可能 —— 先当网络问题，Key 对不对交给提前检查
-    if (/^连接失败|\b1006\b/.test(m)) return 'net';
+    if (/^(连接失败|Connection failed)|\b1006\b/.test(m)) return 'net';
     if (status === 402 || /prepayment|credits? (are|is) depleted|insufficient_quota|billing|credit balance|Arrearage|欠费|余额不足|payment required|account is not active/i.test(m)) return 'billing';
     if (/free.?tier|not (available|supported)|does not exist|not found|no such model|model_not_found|unsupported model|\b404\b/i.test(m)) return 'model';
     if (status === 401 || /API key not valid|API_KEY_INVALID|invalid.?api.?key|incorrect api key|InvalidApiKey|unauthori[sz]ed|authentication|\b401\b/i.test(m)) return 'auth';
     if (status === 403 || /permission denied|PERMISSION_DENIED|forbidden|access denied|\b403\b/i.test(m)) return 'auth';
     if (status === 429 || /RESOURCE_EXHAUSTED|rate.?limit|too many requests|\b429\b|quota|exceeded|Throttl|额度|限流/i.test(m)) return 'rate';
-    if (/网络|network|timeout|超时|连接失败|连不上|1006|ECONN|fetch failed|Failed to fetch|反复断开/i.test(m)) return 'net';
+    if (/网络|network|timeout|timed out|keeps dropping|超时|连接失败|连不上|1006|ECONN|fetch failed|Failed to fetch|反复断开/i.test(m)) return 'net';
     return 'other';
   };
-  R.WHY = { auth: 'Key 不对或没开通', billing: '欠费或预付余额用完', rate: '额度用完或限流', model: '这个模型用不了', net: '网络不通', other: '出错' };
+  table(() => { R.WHY = { auth: T('Key 不对或没开通', 'key is wrong or not enabled'), billing: T('欠费或预付余额用完', 'out of balance or billing problem'), rate: T('额度用完或限流', 'out of quota or rate limited'), model: T('这个模型用不了', 'this model can’t be used'), net: T('网络不通', 'network problem'), other: T('出错', 'error') }; });
 
   // 下一个太平洋时间半夜（Gemini 免费层每天的额度这时重置）
   R.nextPacificMidnight = (now = Date.now()) => {
@@ -152,8 +157,8 @@
   R.badText = (bad, now = Date.now()) => {
     if (!bad) return '';
     const hm = (t) => new Date(t).toTimeString().slice(0, 5);
-    const when = bad.kind === 'auth' ? '改 Key 前不再试' : bad.kind === 'billing' ? '充值后到设置页点「重新检查」' : bad.until - now > 864e5 ? '' : `${hm(bad.until)} 前先不用`;
-    return [R.WHY[bad.kind] || '出错', when].filter(Boolean).join('，');
+    const when = bad.kind === 'auth' ? T('改 Key 前不再试', 'won’t retry until you change the key') : bad.kind === 'billing' ? T('充值后到设置页点「重新检查」', 'after topping up, click “Check again” in settings') : bad.until - now > 864e5 ? '' : T(`${hm(bad.until)} 前先不用`, `paused until ${hm(bad.until)}`);
+    return [R.WHY[bad.kind] || T('出错', 'error'), when].filter(Boolean).join(T('，', ', '));
   };
 
   // 直播字幕用哪一档：开了「同」用同传；只看字幕时按设置（默认听写 + 翻文字，更便宜）
@@ -161,15 +166,15 @@
 
   // ---- 「其他模型」：OpenAI 兼容接口，设置页选一家就自动填好地址 ----
   // 地址 2026-12-23 逐个试过（不带 Key 访问 /models，都有应答）。model = 选了就先填上的模型名；空的等填完 Key 从列表里选
-  R.PRESETS = [
+  table(() => { R.PRESETS = [
     { id: 'deepseek', name: 'DeepSeek', base: 'https://api.deepseek.com', model: 'deepseek-flash', keyUrl: 'https://platform.deepseek.com/api_keys' },
-    { id: 'kimi', name: 'Kimi（月之暗面）', base: 'https://api.moonshot.cn/v1', model: '', keyUrl: 'https://platform.moonshot.cn/console/api-keys' },
-    { id: 'glm', name: '智谱 GLM', base: 'https://open.bigmodel.cn/api/paas/v4', model: '', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
-    { id: 'doubao', name: '豆包（火山方舟）', base: 'https://ark.cn-beijing.volces.com/api/v3', model: '', keyUrl: 'https://console.volcengine.com/ark' },
+    { id: 'kimi', name: T('Kimi（月之暗面）', 'Kimi (Moonshot AI)'), base: 'https://api.moonshot.cn/v1', model: '', keyUrl: 'https://platform.moonshot.cn/console/api-keys' },
+    { id: 'glm', name: T('智谱 GLM', 'Zhipu GLM'), base: 'https://open.bigmodel.cn/api/paas/v4', model: '', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
+    { id: 'doubao', name: T('豆包（火山方舟）', 'Doubao (Volcengine Ark)'), base: 'https://ark.cn-beijing.volces.com/api/v3', model: '', keyUrl: 'https://console.volcengine.com/ark' },
     { id: 'minimax', name: 'MiniMax', base: 'https://api.minimaxi.com/v1', model: '', keyUrl: 'https://platform.minimaxi.com/' },
-    { id: 'siliconflow', name: '硅基流动', base: 'https://api.siliconflow.cn/v1', model: '', keyUrl: 'https://cloud.siliconflow.cn/account/ak' },
+    { id: 'siliconflow', name: T('硅基流动', 'SiliconFlow'), base: 'https://api.siliconflow.cn/v1', model: '', keyUrl: 'https://cloud.siliconflow.cn/account/ak' },
     { id: 'openrouter', name: 'OpenRouter', base: 'https://openrouter.ai/api/v1', model: '', keyUrl: 'https://openrouter.ai/settings/keys' },
-  ];
+  ]; });
   R.presetOf = (base) => R.PRESETS.find((p) => p.base === String(base || '').trim().replace(/\/+$/, '')) || null;
   // 这几家默认会先思考再回答，翻译用不着：关掉，快很多。别家不认这个参数，不带
   R.compatExtra = (base) => (/\b(deepseek\.com|bigmodel\.cn|volces\.com)\b/.test(base || '') ? { thinking: { type: 'disabled' } } : {});
@@ -178,21 +183,21 @@
   // 各家的模型、强度分开记，切过去再切回来还是原来选的。强度空 = 不传，用模型默认
   // suf：存在设置里的键名后缀，例如 xEdit + Openai + Model。cpa = 本机 CLIProxyAPI（ChatGPT / SuperGrok 订阅）
   R.CPA_BASE = 'http://127.0.0.1:8317/v1';
-  R.X_LINES = [
+  table(() => { R.X_LINES = [
     { id: 'claude', name: 'Claude', suf: '' },
     { id: 'openai', name: 'OpenAI', suf: 'Openai' },
     { id: 'gemini', name: 'Gemini', suf: 'Gemini' },
-    { id: 'qwen', name: '千问', suf: 'Qwen' },
-    { id: 'compat', name: '其他模型', suf: 'Compat' },
-    { id: 'cpa', name: '本机 CPA', suf: 'Cpa' },
-  ];
+    { id: 'qwen', name: T('千问', 'Qwen'), suf: 'Qwen' },
+    { id: 'compat', name: T('其他模型', 'Other model'), suf: 'Compat' },
+    { id: 'cpa', name: T('本机 CPA', 'Local CPA'), suf: 'Cpa' },
+  ]; });
   // 选的那家没 Key 或出错时，按这个顺序找下一家
   const X_ORDER = ['claude', 'cpa', 'openai', 'gemini', 'qwen', 'compat'];
-  R.X_FEATS = {
-    xTranslate: { name: '翻', claude: ['claude-sonnet-5-5', 'low'], openai: ['gpt-6-luna', 'none'], gemini: ['gemini-3.5-flash-lite', 'low'], qwen: ['qwen3.8-flash', ''], compat: ['', ''], cpa: ['gpt-6.2-sol', 'low'] },
-    xAnalyze: { name: '析', claude: ['claude-sonnet-5-5', 'medium'], openai: ['gpt-6-luna', 'medium'], gemini: ['gemini-3.8-flash', 'medium'], qwen: ['qwen3.8-flash', ''], compat: ['', ''], cpa: ['gpt-6.3-astra', 'medium'] },
-    xEdit: { name: '改', claude: ['claude-sonnet-5-5', 'low'], openai: ['gpt-6-luna', 'low'], gemini: ['gemini-3.8-flash', 'low'], qwen: ['qwen3.8-flash', ''], compat: ['', ''], cpa: ['gpt-6.3-astra', 'low'] },
-  };
+  table(() => { R.X_FEATS = {
+    xTranslate: { name: T('翻', 'Translate'), claude: ['claude-sonnet-5-5', 'low'], openai: ['gpt-6-luna', 'none'], gemini: ['gemini-3.5-flash-lite', 'low'], qwen: ['qwen3.8-flash', ''], compat: ['', ''], cpa: ['gpt-6.2-sol', 'low'] },
+    xAnalyze: { name: T('析', 'Explain'), claude: ['claude-sonnet-5-5', 'medium'], openai: ['gpt-6-luna', 'medium'], gemini: ['gemini-3.8-flash', 'medium'], qwen: ['qwen3.8-flash', ''], compat: ['', ''], cpa: ['gpt-6.3-astra', 'medium'] },
+    xEdit: { name: T('改', 'Fix'), claude: ['claude-sonnet-5-5', 'low'], openai: ['gpt-6-luna', 'low'], gemini: ['gemini-3.8-flash', 'low'], qwen: ['qwen3.8-flash', ''], compat: ['', ''], cpa: ['gpt-6.3-astra', 'low'] },
+  }; });
   // 不认识的 via（旧设置的 auto / relay22）都当 Claude
   R.xPick = (s, feat) => {
     const d = R.X_FEATS[feat], get = (k, dv) => (typeof s?.[feat + k] === 'string' ? s[feat + k] : dv);

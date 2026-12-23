@@ -98,8 +98,8 @@
       const hit = r.langs.filter((l) => isTargetLang(l.replace(/:auto$/, ''), '', targetLang));
       if (!hit.length) return null;
       // 只有自动生成的目标语言字幕 = 视频本身说的就是这种语言
-      if (hit.every((l) => l.endsWith(':auto'))) return `这个视频本身说的就是${langName}，播放器自带自动字幕：点右下角的「字幕」按钮打开就行。还想用插件，再点一次「译」。`;
-      return `这个视频自带${langName}字幕，不用花钱翻译：点播放器右下角的「字幕」按钮选${langName}。还想用插件翻译，再点一次「译」。`;
+      if (hit.every((l) => l.endsWith(':auto'))) return T(`这个视频本身说的就是${langName}，播放器自带自动字幕：点右下角的「字幕」按钮打开就行。还想用插件，再点一次「译」。`, `This video is already in ${langName} and the player has automatic captions: turn them on with the CC button at the bottom right. To use the extension anyway, click “Sub” again.`);
+      return T(`这个视频自带${langName}字幕，不用花钱翻译：点播放器右下角的「字幕」按钮选${langName}。还想用插件翻译，再点一次「译」。`, `This video already has ${langName} subtitles, so you don’t need to pay for a translation: pick ${langName} with the player’s CC button. To translate anyway, click “Sub” again.`);
     }
     if (IS_BILI) {
       const bv = (location.pathname.match(/\/video\/(BV\w+)/) || [])[1];
@@ -107,12 +107,12 @@
       const p = Number(new URLSearchParams(location.search).get('p') || 1);
       if (r && r.id === bv + ':' + p && r.langs) {
         const hit = r.langs.filter((l) => isTargetLang(l.replace(/:auto$/, ''), '', targetLang));
-        if (hit.length && hit.every((l) => l.endsWith(':auto'))) return `这个视频本身说的就是${langName}，B 站有 AI 字幕：点播放器右下角的「字幕」按钮打开就行。还想用插件，再点一次「译」。`;
-        if (hit.length) return `这个视频自带${langName} CC 字幕，不用花钱翻译：点播放器右下角的「字幕」按钮选${langName}。还想用插件翻译，再点一次「译」。`;
+        if (hit.length && hit.every((l) => l.endsWith(':auto'))) return T(`这个视频本身说的就是${langName}，B 站有 AI 字幕：点播放器右下角的「字幕」按钮打开就行。还想用插件，再点一次「译」。`, `This video is already in ${langName} and Bilibili has AI subtitles: turn them on with the subtitle button at the bottom right of the player. To use the extension anyway, click “Sub” again.`);
+        if (hit.length) return T(`这个视频自带${langName} CC 字幕，不用花钱翻译：点播放器右下角的「字幕」按钮选${langName}。还想用插件翻译，再点一次「译」。`, `This video already has ${langName} CC subtitles, so you don’t need to pay for a translation: pick ${langName} with the player’s subtitle button. To translate anyway, click “Sub” again.`);
       }
     }
-    const tracks = [...(video.textTracks || [])].filter((t) => (t.kind === 'subtitles' || t.kind === 'captions') && t.label !== '实时字幕');
-    if (tracks.some((t) => isTargetLang(t.language, t.label, targetLang))) return `这个视频自带${langName}字幕，可以用播放器的字幕按钮打开。还想用插件翻译，再点一次「译」。`;
+    const tracks = [...(video.textTracks || [])].filter((t) => (t.kind === 'subtitles' || t.kind === 'captions') && !XLS.TRACK_LABELS.includes(t.label));
+    if (tracks.some((t) => isTargetLang(t.language, t.label, targetLang))) return T(`这个视频自带${langName}字幕，可以用播放器的字幕按钮打开。还想用插件翻译，再点一次「译」。`, `This video already has ${langName} subtitles. Turn them on with the player’s subtitle button. To translate anyway, click “Sub” again.`);
     return null;
   }
   // 画面里烧进去的字幕（硬字幕）：截几帧给 Gemini 看；已经有目标语言的字幕就不用翻
@@ -146,7 +146,7 @@
       await stopEntry(entry, video);
       entry.ccAt = performance.now();
       entry.ccKey = session.info.key;
-      entry.overlay.message('画面里已经有' + langName.replace(/^(简体|繁體)/, '') + '字幕了，不用再翻译（已停下）。还想用插件翻译，再点一次「译」。', 12000);
+      entry.overlay.message(T('画面里已经有', 'The picture already shows ') + langName.replace(/^(简体|繁體)/, '') + T('字幕了，不用再翻译（已停下）。还想用插件翻译，再点一次「译」。', ' subtitles, so there is nothing to translate (stopped). To translate anyway, click “Sub” again.'), 12000);
     } catch (e) { XLS.log('hardsub check failed', e); }
   }
 
@@ -343,6 +343,8 @@
   });
 
   // 设置改了：字幕样式立即生效；服务和语言下次打开时生效
+  // 换了界面语言：视频上的按钮、提示、模型名马上跟着换
+  XLSI18N.onChange(() => { for (const e of attached.values()) { e.overlay.relabel(); e.session?._showModel(); } });
   chrome.storage.onChanged.addListener((ch) => {
     if (!ch.settings || !XLS.alive()) return;
     XLS.loadSettings().then((s) => {

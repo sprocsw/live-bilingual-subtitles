@@ -28,6 +28,7 @@ async function load() {
   $('#qwen-workspace').value = s.qwen.workspaceId;
   $('#targetLang').innerHTML = XLS.LANGS.map((l) => `<option value="${l.id}">${l.name}</option>`).join('');
   $('#targetLang').value = s.targetLang;
+  $('#uiLang').value = XLSI18N.setting;
   $('#fontSize').value = s.fontSize;
   $('#bottomOffset').value = s.bottomOffset;
   $('#bottomOffsetLow').value = s.bottomOffsetLow;
@@ -84,17 +85,17 @@ async function renderTiers() {
         ? `<input type="radio" name="pick-${t}" value="${c.id}"${cfg.pick === c.id ? ' checked' : ''}${c.hasKey ? '' : ' disabled'}>`
         : `<input type="checkbox" value="${c.id}"${c.off ? '' : ' checked'}${c.hasKey ? '' : ' disabled'}>`;
       const using = c.hasKey && ts.order[0] === c.id && !c.bad;
-      const pill = !c.hasKey ? '<span class="pill">没填 Key</span>'
-        : c.bad ? `<span class="pill bad">用不了</span>`
-        : fixed ? (cfg.pick === c.id ? '<span class="pill ok">固定用它</span>' : '')
-        : c.off ? '<span class="pill">不用</span>'
-        : using ? '<span class="pill ok">现在用它</span>'
-        : c.at > 0 ? `<span class="pill">第 ${c.at + 1} 个</span>` : '';
-      const why = c.bad ? `<span class="why" title="${esc(c.badMsg)}">${esc(c.bad)}${c.badMsg ? '：' + esc(c.badMsg.slice(0, 80)) : ''}</span>` : '';
+      const pill = !c.hasKey ? T('<span class="pill">没填 Key</span>', '<span class="pill">No key</span>')
+        : c.bad ? T(`<span class="pill bad">用不了</span>`, `<span class="pill bad">Not working</span>`)
+        : fixed ? (cfg.pick === c.id ? T('<span class="pill ok">固定用它</span>', '<span class="pill ok">Always used</span>') : '')
+        : c.off ? T('<span class="pill">不用</span>', '<span class="pill">Skipped</span>')
+        : using ? T('<span class="pill ok">现在用它</span>', '<span class="pill ok">In use</span>')
+        : c.at > 0 ? T(`<span class="pill">第 ${c.at + 1} 个</span>`, `<span class="pill">No. ${c.at + 1}</span>`) : '';
+      const why = c.bad ? T(`<span class="why" title="${esc(c.badMsg)}">${esc(c.bad)}${c.badMsg ? '：' + esc(c.badMsg.slice(0, 80)) : ''}</span>`, `<span class="why" title="${esc(c.badMsg)}">${esc(c.bad)}${c.badMsg ? ': ' + esc(c.badMsg.slice(0, 80)) : ''}</span>`) : '';
       return `<label class="cand${c.hasKey ? '' : ' nokey'}${using ? ' using' : ''}">${input}<div><b>${esc(c.name)}</b><span class="p">${esc(c.price)}</span>${why}</div>${pill}</label>`;
     }).join('');
     return `<div class="tier" data-tier="${t}"><div class="tier-hd"><div class="info"><div class="lbl">${TIER_NO[t]} ${esc(meta.name)}</div><div class="desc">${esc(meta.desc)}</div></div>` +
-      `<select class="tmode"><option value="auto"${fixed ? '' : ' selected'}>自动换</option><option value="fixed"${fixed ? ' selected' : ''}>固定用一个</option></select></div><details class="clist"${tierOpen.has(t) ? ' open' : ''}><summary>${now ? '现在用 ' + esc(now.name) : '还没有能用的'}<small>看全部 ${ts.cands.length} 个</small></summary><div class="cands">${rows}</div></details></div>`;
+      `<select class="tmode"><option value="auto"${fixed ? '' : ' selected'}>${T('自动换', 'Automatic')}</option><option value="fixed"${fixed ? ' selected' : ''}>${T('固定用一个', 'Always use one')}</option></select></div><details class="clist"${tierOpen.has(t) ? ' open' : ''}><summary>${now ? T('现在用 ', 'Using ') + esc(now.name) : T('还没有能用的', 'Nothing available yet')}<small>${T(`看全部 ${ts.cands.length} 个`, `See all ${ts.cands.length}`)}</small></summary><div class="cands">${rows}</div></details></div>`;
   }).join('');
 }
 // 展开过的那几档，重画时还是展开的
@@ -122,24 +123,24 @@ $('#tiers').addEventListener('change', async (e) => {
   setTimeout(renderTiers, 50);
 });
 // 各把 Key 能不能用：后台每半天自动试一次；点「重新检查」马上试（也会清掉充值前记下的"欠费"）
-const CRED_NAMES = { 'gemini-free': 'Gemini 免费层 Key', 'gemini-paid': 'Gemini 付费 Key', 'gemini-tl': 'Gemini 付费 Key（文字翻译）', openai: 'OpenAI', qwen: '千问', claude: 'Claude', compat: '其他模型' };
+const CRED_NAMES = { 'gemini-free': T('Gemini 免费层 Key', 'Gemini free tier key'), 'gemini-paid': T('Gemini 付费 Key', 'Gemini paid key'), 'gemini-tl': T('Gemini 付费 Key（文字翻译）', 'Gemini paid key (text translation)'), openai: 'OpenAI', qwen: T('千问', 'Qwen'), claude: 'Claude', compat: T('其他模型', 'Other model') };
 async function probeState() {
   const { probeAt } = await chrome.storage.local.get('probeAt').catch(() => ({}));
-  if (probeAt) $('#probeState').textContent = `上次检查：${new Date(probeAt).toLocaleString()}。后台每半天试一次，欠费的、Key 不对的先跳过。`;
+  if (probeAt) $('#probeState').textContent = T(`上次检查：${new Date(probeAt).toLocaleString()}。后台每半天试一次，欠费的、Key 不对的先跳过。`, `Last checked: ${new Date(probeAt).toLocaleString()}. Tested in the background twice a day; keys that are wrong or out of balance get skipped.`);
 }
 $('#probeNow').addEventListener('click', async () => {
   const btn = $('#probeNow'), box = $('#probeRes');
-  btn.disabled = true; btn.textContent = '检查中…';
+  btn.disabled = true; btn.textContent = T('检查中…', 'Checking…');
   try {
     const r = await XLS.bg('tier.check', { force: true, settings: collect(await XLS.loadSettings()) });
     const seen = new Set();
     const lines = Object.entries(r.results || {}).filter(([c, x]) => x && !seen.has(c) && seen.add(c)).map(([c, x]) =>
-      `<b>${esc(CRED_NAMES[c] || c)}</b>：${x.ok ? '能用' : esc(XLSRoute.WHY[x.kind] || '出错') + '（' + esc(String(x.msg).slice(0, 90)) + '）'}`);
+      T(`<b>${esc(CRED_NAMES[c] || c)}</b>：${x.ok ? '能用' : esc(XLSRoute.WHY[x.kind] || '出错') + '（' + esc(String(x.msg).slice(0, 90)) + '）'}`, `<b>${esc(CRED_NAMES[c] || c)}</b>: ${x.ok ? 'works' : esc(XLSRoute.WHY[x.kind] || 'error') + ' (' + esc(String(x.msg).slice(0, 90)) + ')'}`));
     box.hidden = false;
-    box.querySelector('.desc').innerHTML = lines.length ? lines.join('<br>') : '还没填 Key。';
+    box.querySelector('.desc').innerHTML = lines.length ? lines.join('<br>') : T('还没填 Key。', 'No keys yet.');
   } catch (e) {
-    box.hidden = false; box.querySelector('.desc').textContent = '检查失败：' + e.message;
-  } finally { btn.disabled = false; btn.textContent = '重新检查'; probeState(); renderTiers(); }
+    box.hidden = false; box.querySelector('.desc').textContent = T('检查失败：', 'Check failed: ') + e.message;
+  } finally { btn.disabled = false; btn.textContent = T('重新检查', 'Check again'); probeState(); renderTiers(); }
 });
 
 function collect(prev) {
@@ -198,9 +199,9 @@ async function save() {
   await chrome.storage.local.set({ settings: next, settingsBy: `${ME}:${++saveNo}` });
   if (keySig(prev) !== keySig(next)) autoBackup(next);
   const el = $('#saved');
-  el.textContent = '已保存'; el.className = 'ok';
+  el.textContent = T('已保存', 'Saved'); el.className = 'ok';
   clearTimeout(save.t);
-  save.t = setTimeout(() => { el.textContent = '改动自动保存'; el.className = ''; }, 1800);
+  save.t = setTimeout(() => { el.textContent = T('改动自动保存', 'Changes save automatically'); el.className = ''; }, 1800);
   renderUsage();
   renderStatus();
 }
@@ -220,7 +221,7 @@ function kv(key, val) {
   });
 }
 const backupOf = (s) => ({
-  _说明: '实时双语字幕的 Key 备份。放在插件的 extension 文件夹里，插件重装或重新加载时自动填回空着的 Key。不要发给别人、不要提交到 git。',
+  _说明: T('实时双语字幕的 Key 备份。放在插件的 extension 文件夹里，插件重装或重新加载时自动填回空着的 Key。不要发给别人、不要提交到 git。', 'Key backup for Live Bilingual Subtitles. Keep it in the extension folder: missing keys are filled in again when the extension is reinstalled or reloaded. Do not share it or commit it to git.'),
   savedAt: new Date().toISOString(),
   geminiFreeTier: !!s.geminiFreeTier,
   keys: { ...s.keys },
@@ -251,8 +252,8 @@ async function autoBackup(s) {
 async function backupState() {
   const { backupAt, backupStale } = await chrome.storage.local.get(['backupAt', 'backupStale']);
   const el = $('#backup-state');
-  if (backupStale) { el.className = 'warn-text'; el.textContent = ' Key 改过了，备份文件还没更新：点「保存到备份文件」。'; }
-  else if (backupAt) { el.className = ''; el.textContent = ' 上次保存：' + new Date(backupAt).toLocaleString(); }
+  if (backupStale) { el.className = 'warn-text'; el.textContent = T(' Key 改过了，备份文件还没更新：点「保存到备份文件」。', ' Your keys changed but the backup file is out of date: click “Save to backup file”.'); }
+  else if (backupAt) { el.className = ''; el.textContent = T(' 上次保存：', ' Last saved: ') + new Date(backupAt).toLocaleString(); }
   else el.textContent = '';
 }
 async function saveBackup() {
@@ -267,10 +268,10 @@ async function saveBackup() {
       await kv('backupHandle', h);
     }
     await writeBackup(h, s);
-    out.className = 'res ok'; out.textContent = `✓ 已保存到 ${h.name}。要放在插件的 extension 文件夹里，重装后才能自动填回`;
+    out.className = 'res ok'; out.textContent = T(`✓ 已保存到 ${h.name}。要放在插件的 extension 文件夹里，重装后才能自动填回`, `✓ Saved to ${h.name}. Keep it in the extension folder so your keys come back after a reinstall`);
   } catch (e) {
     if (e.name === 'AbortError') return;
-    out.className = 'res bad'; out.textContent = '✗ 没保存：' + e.message;
+    out.className = 'res bad'; out.textContent = T('✗ 没保存：', '✗ Not saved: ') + e.message;
   }
   backupState();
 }
@@ -278,7 +279,7 @@ async function importBackup(file) {
   const out = $('#res-backup');
   try {
     const j = JSON.parse(await file.text());
-    if (!j || typeof j.keys !== 'object') throw new Error('这不是 Key 备份文件');
+    if (!j || typeof j.keys !== 'object') throw new Error(T('这不是 Key 备份文件', 'This is not a key backup file'));
     const prev = await XLS.loadSettings();
     const s = { ...prev, keys: { ...prev.keys } };
     let n = 0;
@@ -289,9 +290,9 @@ async function importBackup(file) {
     if (j.tlCompat?.key) s.tlCompat = { ...s.tlCompat, ...j.tlCompat };
     await chrome.storage.local.set({ settings: s, backupStale: false });
     await load(); renderUsage(); renderStatus();
-    out.className = 'res ok'; out.textContent = `✓ 导入了 ${n} 个 Key（文件里空着的没动）`;
+    out.className = 'res ok'; out.textContent = T(`✓ 导入了 ${n} 个 Key（文件里空着的没动）`, `✓ Imported ${n} key${n === 1 ? '' : 's'} (empty ones in the file were ignored)`);
   } catch (e) {
-    out.className = 'res bad'; out.textContent = '✗ 导入失败：' + e.message;
+    out.className = 'res bad'; out.textContent = T('✗ 导入失败：', '✗ Import failed: ') + e.message;
   }
 }
 $('#backupSave').addEventListener('click', saveBackup);
@@ -301,9 +302,9 @@ $('#backupFile').addEventListener('change', (e) => { const f = e.target.files[0]
 // ---- 测试 Key：用各家的普通 HTTP 接口查一下模型，能查到就说明 Key 可用 ----
 async function testKey(p) {
   const out = $('#res-' + p);
-  out.className = 'res'; out.textContent = '测试中…';
+  out.className = 'res'; out.textContent = T('测试中…', 'Testing…');
   const key = p === 'tlgemini' ? ($('#tlGeminiKey').value.trim() || $('#key-gemini').value.trim()) : p === 'compat' ? $('#tlKey').value.trim() : $('#key-' + p).value.trim();
-  if (!key) { out.className = 'res bad'; out.textContent = '先填 Key'; return; }
+  if (!key) { out.className = 'res bad'; out.textContent = T('先填 Key', 'Enter a key first'); return; }
   try {
     let r;
     if (p === 'tlgemini') {
@@ -311,16 +312,16 @@ async function testKey(p) {
       r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}?key=` + encodeURIComponent(key));
     } else if (p === 'compat') {
       if (!$('#tlModel').value.trim()) await compatModels(); // 先把模型列表取来
-      if (!$('#tlModel').value.trim()) { out.className = 'res bad'; out.textContent = '再选一个模型'; $('#tlModel').focus(); return; }
+      if (!$('#tlModel').value.trim()) { out.className = 'res bad'; out.textContent = T('再选一个模型', 'Now pick a model'); $('#tlModel').focus(); return; }
       await XLS.bg('compat.test', { settings: collect(await XLS.loadSettings()) });
-      out.className = 'res ok'; out.textContent = '✓ 能用，' + $('#tlModel').value.trim() + ' 回话了'; $('#dot-compat').classList.remove('bad'); keyDots(); return;
+      out.className = 'res ok'; out.textContent = T('✓ 能用，', '✓ Works, ') + $('#tlModel').value.trim() + T(' 回话了', ' replied'); $('#dot-compat').classList.remove('bad'); keyDots(); return;
     } else if (p === 'claude') {
       r = await fetch('https://api.anthropic.com/v1/models/' + XLS.DEFAULTS.tlClaudeModel, { headers: { 'x-api-key': key, 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' } });
     } else if (p === 'cpa') {
       r = await fetch(cpaBase() + '/models', { headers: { Authorization: 'Bearer ' + key } });
       if (r.ok) {
         const n = ((await r.json()).data || []).filter((x) => XLSRoute.cpaTextModel(x.id)).length;
-        out.className = 'res ok'; out.textContent = `✓ 连上了，能写字的模型 ${n} 个`; $('#dot-cpa')?.classList.remove('bad'); keyDots(); refreshModels(true); return;
+        out.className = 'res ok'; out.textContent = T(`✓ 连上了，能写字的模型 ${n} 个`, `✓ Connected, ${n} text models available`); $('#dot-cpa')?.classList.remove('bad'); keyDots(); refreshModels(true); return;
       }
     } else if (p === 'gemini' || p === 'geminiPaid') {
       r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-4-live-translate?key=' + encodeURIComponent(key));
@@ -330,14 +331,14 @@ async function testKey(p) {
       const intl = $('#qwen-region').value === 'ap-southeast-1';
       r = await fetch(`https://${intl ? 'dashscope-intl' : 'dashscope'}.aliyuncs.com/compatible-mode/v1/models`, { headers: { Authorization: 'Bearer ' + key } });
     }
-    if (r.ok) { out.className = 'res ok'; out.textContent = '✓ Key 可用'; $('#dot-' + p)?.classList.remove('bad'); keyDots(); return; }
+    if (r.ok) { out.className = 'res ok'; out.textContent = T('✓ Key 可用', '✓ This key works'); $('#dot-' + p)?.classList.remove('bad'); keyDots(); return; }
     const body = await r.text();
     let msg = body;
     try { const j = JSON.parse(body); msg = j.error?.message || j.message || body; } catch {}
     out.className = 'res bad'; out.textContent = `✗ ${r.status} ${String(msg).slice(0, 160)}`;
     $('#dot-' + p)?.classList.add('bad');
   } catch (e) {
-    out.className = 'res bad'; out.textContent = p === 'compat' ? '✗ ' + e.message.replace(/^翻译接口(网络错误)?：/, '') : '✗ 网络错误：' + e.message;
+    out.className = 'res bad'; out.textContent = p === 'compat' ? '✗ ' + e.message.replace(/^(翻译接口(网络错误)?：|Translation API( network error)?: )/, '') : T('✗ 网络错误：', '✗ Network error: ') + e.message;
   }
 }
 
@@ -347,32 +348,32 @@ async function renderUsage() {
   const month = new Date().toISOString().slice(0, 7);
   const { usage = {} } = await chrome.storage.local.get('usage');
   const u = usage[month] || {};
-  const NAMES = { 'gemini-free': 'Gemini 4 Live Translate（免费层）', gemini: 'Gemini 4 Live Translate' + (s.keys.geminiPaid || !s.geminiFreeTier ? '（付费）' : ''), qwen: XLS.PROVIDERS.qwen.name, openai: XLS.PROVIDERS.openai.name };
-  Object.assign(NAMES, { 'gemini-asr-free': 'Gemini Transcribe Live 1（免费层）', 'gemini-asr': 'Gemini Transcribe Live 1（付费）', 'qwen-asr': '千问实时听写', 'openai-asr': 'OpenAI gpt-live-transcribe' });
+  const NAMES = { 'gemini-free': T('Gemini 4 Live Translate（免费层）', 'Gemini 4 Live Translate (free tier)'), gemini: 'Gemini 4 Live Translate' + (s.keys.geminiPaid || !s.geminiFreeTier ? T('（付费）', ' (paid)') : ''), qwen: XLS.PROVIDERS.qwen.name, openai: XLS.PROVIDERS.openai.name };
+  Object.assign(NAMES, { 'gemini-asr-free': T('Gemini Transcribe Live 1（免费层）', 'Gemini Transcribe Live 1 (free tier)'), 'gemini-asr': T('Gemini Transcribe Live 1（付费）', 'Gemini Transcribe Live 1 (paid)'), 'qwen-asr': T('千问实时听写', 'Qwen live transcription'), 'openai-asr': 'OpenAI gpt-live-transcribe' });
   const rows = ['gemini-asr-free', 'qwen-asr', 'gemini-asr', 'openai-asr', 'gemini-free', 'qwen', 'gemini', 'openai'].filter((p) => !/free|asr/.test(p) || u[p]).map((p) => {
     const min = (u[p] || 0) / 60;
     const usd = min * RATE[p](s, u);
-    return `<tr><td>${NAMES[p]}</td><td>${min.toFixed(1)} 分钟</td><td>${usd === 0 && p.startsWith('gemini') && RATE[p](s, u) === 0 ? '免费层 $0' : '$' + usd.toFixed(2) + ' ≈ ¥' + (usd * 7.1).toFixed(2)}</td></tr>`;
+    return T(`<tr><td>${NAMES[p]}</td><td>${min.toFixed(1)} 分钟</td><td>${usd === 0 && p.startsWith('gemini') && RATE[p](s, u) === 0 ? '免费层 $0' : '$' + usd.toFixed(2) + ' ≈ ¥' + (usd * 7.1).toFixed(2)}</td></tr>`, `<tr><td>${NAMES[p]}</td><td>${min.toFixed(1)} min</td><td>${usd === 0 && p.startsWith('gemini') && RATE[p](s, u) === 0 ? 'Free tier $0' : '$' + usd.toFixed(2)}</td></tr>`);
   });
   const la = (u['gemini-la'] || 0) / 60;
-  rows.push(`<tr><td>提前翻译（Gemini 转写 + 翻译）</td><td>${la.toFixed(1)} 分钟</td><td>按 Google 账单（转写约每秒 25 个音频 token）</td></tr>`);
+  rows.push(T(`<tr><td>提前翻译（Gemini 转写 + 翻译）</td><td>${la.toFixed(1)} 分钟</td><td>按 Google 账单（转写约每秒 25 个音频 token）</td></tr>`, `<tr><td>Translating ahead (Gemini transcription + translation)</td><td>${la.toFixed(1)} min</td><td>See your Google bill (about 25 audio tokens per second)</td></tr>`));
   const cc = (u.cc || 0) / 60;
-  rows.push(`<tr><td>翻译自带字幕（只翻文字）</td><td>${cc.toFixed(1)} 分钟视频</td><td>按文字翻译接口的账单（很少）</td></tr>`);
+  rows.push(T(`<tr><td>翻译自带字幕（只翻文字）</td><td>${cc.toFixed(1)} 分钟视频</td><td>按文字翻译接口的账单（很少）</td></tr>`, `<tr><td>Translating a video’s own subtitles (text only)</td><td>${cc.toFixed(1)} min of video</td><td>See your text translation bill (very little)</td></tr>`));
   // 「同」按字幕配音：千问 qwen3-tts-flash 每万字符 0.8 元（北京，中文一个字算 2 个字符）；Gemini 逐句听男女年龄（一批几句一次），几乎不花钱
   if (u['qwen-dub']) {
     const yuan = (u['qwen-dub-chars'] || 0) / 1e4 * 0.8;
-    rows.push(`<tr><td>「同」按字幕配音（千问现成音色）</td><td>${(u['qwen-dub'] / 60).toFixed(1)} 分钟语音</td><td>约 ¥${yuan.toFixed(2)}</td></tr>`);
+    rows.push(T(`<tr><td>「同」按字幕配音（千问现成音色）</td><td>${(u['qwen-dub'] / 60).toFixed(1)} 分钟语音</td><td>约 ¥${yuan.toFixed(2)}</td></tr>`, `<tr><td>“Dub” read from subtitles (Qwen voices)</td><td>${(u['qwen-dub'] / 60).toFixed(1)} min of speech</td><td>About ¥${yuan.toFixed(2)}</td></tr>`));
   }
   // 文字翻译和 X 帖子：各家用了多少 token
-  const TLN = { 'gemini-free': 'Gemini 免费层', openai: 'OpenAI', 'openai-paid': 'OpenAI（排在后面时）', 'gemini-credit': 'Gemini 付费 Key', claude: 'Claude', qwen: '千问', compat: '其他模型', 'gemini-over': 'Gemini 付费 Key（超出每月数额）', ...Object.fromEntries(XLSRoute.X_LINES.map((l) => ['x-' + l.id, 'X 帖子 · ' + l.name])) };
+  const TLN = { 'gemini-free': T('Gemini 免费层', 'Gemini free tier'), openai: 'OpenAI', 'openai-paid': T('OpenAI（排在后面时）', 'OpenAI (when used last)'), 'gemini-credit': T('Gemini 付费 Key', 'Gemini paid key'), claude: 'Claude', qwen: T('千问', 'Qwen'), compat: T('其他模型', 'Other model'), 'gemini-over': T('Gemini 付费 Key（超出每月数额）', 'Gemini paid key (over the monthly amount)'), ...Object.fromEntries(XLSRoute.X_LINES.map((l) => ['x-' + l.id, T('X 帖子 · ', 'X posts · ') + l.name])) };
   const tl = Object.keys(TLN).filter((id) => u['tl:' + id]).map((id) => `${TLN[id]} ${(u['tl:' + id] / 1000).toFixed(0)}k`);
-  if (tl.length) rows.push(`<tr><td>翻文字、X 帖子（token）</td><td colspan="2">${tl.join('，')}</td></tr>`);
+  if (tl.length) rows.push(T(`<tr><td>翻文字、X 帖子（token）</td><td colspan="2">${tl.join('，')}</td></tr>`, `<tr><td>Text translation and X posts (tokens)</td><td colspan="2">${tl.join(', ')}</td></tr>`));
   $('#usage tbody').innerHTML = rows.join('');
 }
 
 // ---- 缓存 ----
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const fmtDur = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}时` : '') + `${Math.floor((s % 3600) / 60)}分${Math.round(s % 60)}秒`;
+const fmtDur = (s) => (s >= 3600 ? T(`${Math.floor(s / 3600)}时`, `${Math.floor(s / 3600)}h `) : '') + T(`${Math.floor((s % 3600) / 60)}分${Math.round(s % 60)}秒`, `${Math.floor((s % 3600) / 60)}m ${Math.round(s % 60)}s`);
 const srtTime = (t) => {
   const ms = Math.max(0, Math.round(t * 1000));
   const p = (n, w = 2) => String(n).padStart(w, '0');
@@ -413,30 +414,30 @@ async function cacheSummary() {
   const list = await XLS.bg('cache.list');
   cacheAll = Array.isArray(list) ? list : [];
   const sec = cacheAll.reduce((a, r) => a + (r.coveredSec || 0), 0);
-  $('#cacheSum').textContent = cacheAll.length ? `${cacheAll.length} 个视频，共 ${fmtDur(sec)}` : '还没有';
+  $('#cacheSum').textContent = cacheAll.length ? T(`${cacheAll.length} 个视频，共 ${fmtDur(sec)}`, `${cacheAll.length} video${cacheAll.length === 1 ? '' : 's'}, ${fmtDur(sec)} in total`) : T('还没有', 'none yet');
   if ($('#panel-data').classList.contains('active')) renderCache();
 }
 function renderCache() {
   const tb = $('#cache tbody');
   const q = $('#cacheFilter').value.trim().toLowerCase();
   const list = (cacheAll || []).filter((r) => !q || `${r.title} ${r.url} ${r.key}`.toLowerCase().includes(q));
-  if (!list.length) { tb.innerHTML = `<tr><td colspan="6" class="empty">${cacheAll && cacheAll.length ? '没有符合的' : '还没有保存的字幕'}</td></tr>`; $('#cacheMore').innerHTML = ''; return; }
+  if (!list.length) { tb.innerHTML = T(`<tr><td colspan="6" class="empty">${cacheAll && cacheAll.length ? '没有符合的' : '还没有保存的字幕'}</td></tr>`, `<tr><td colspan="6" class="empty">${cacheAll && cacheAll.length ? 'Nothing matches' : 'No saved subtitles yet'}</td></tr>`); $('#cacheMore').innerHTML = ''; return; }
   tb.innerHTML = list.slice(0, cacheShow).map((r) => `
     <tr data-key="${esc(r.key)}">
-      <td class="t"><a href="${esc(r.url)}" target="_blank">${esc(r.title || r.key)}</a><small>${esc(r.key)} · ${esc(XLS.PROVIDERS[r.provider]?.name || r.provider || '')}${r.live ? ' · 直播' : ''}</small></td>
+      <td class="t"><a href="${esc(r.url)}" target="_blank">${esc(r.title || r.key)}</a><small>${esc(r.key)} · ${esc(XLS.PROVIDERS[r.provider]?.name || r.provider || '')}${r.live ? T(' · 直播', ' · live') : ''}</small></td>
       <td>${esc(XLS.LANGS.find((l) => l.id === r.lang)?.name || r.lang)}</td>
       <td>${fmtDur(r.coveredSec)}</td>
       <td>${r.nSrc} / ${r.nTgt}</td>
       <td>${new Date(r.updatedAt).toLocaleString()}</td>
-      <td class="ops"><button class="small" data-op="bi">双语 SRT</button><button class="small" data-op="tgt">译文 SRT</button><button class="small danger" data-op="del">删除</button></td>
+      <td class="ops"><button class="small" data-op="bi">${T('双语 SRT', 'Bilingual SRT')}</button><button class="small" data-op="tgt">${T('译文 SRT', 'Translation SRT')}</button><button class="small danger" data-op="del">${T('删除', 'Delete')}</button></td>
     </tr>`).join('');
-  $('#cacheMore').innerHTML = list.length > cacheShow ? `还有 ${list.length - cacheShow} 条 <button class="small" id="more">再显示 50 条</button>` : '';
+  $('#cacheMore').innerHTML = list.length > cacheShow ? T(`还有 ${list.length - cacheShow} 条 <button class="small" id="more">再显示 50 条</button>`, `${list.length - cacheShow} more <button class="small" id="more">Show 50 more</button>`) : '';
 }
 $('#cacheFilter').addEventListener('input', () => { cacheShow = 20; renderCache(); });
 $('#cacheMore').addEventListener('click', (e) => { if (e.target.id === 'more') { cacheShow += 50; renderCache(); } });
 $('#export-all').addEventListener('click', async () => {
   const all = await XLS.bg('cache.all');
-  download(`实时双语字幕-全部-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: 'x-live-subtitle', exportedAt: new Date().toISOString(), tracks: all }, null, 1));
+  download(T(`实时双语字幕-全部-${new Date().toISOString().slice(0, 10)}.json`, `live-bilingual-subtitles-all-${new Date().toISOString().slice(0, 10)}.json`), JSON.stringify({ app: 'x-live-subtitle', exportedAt: new Date().toISOString(), tracks: all }, null, 1));
 });
 
 $('#cache').addEventListener('click', async (e) => {
@@ -444,7 +445,7 @@ $('#cache').addEventListener('click', async (e) => {
   if (!b) return;
   const key = b.closest('tr').dataset.key;
   if (b.dataset.op === 'del') {
-    if (!confirm('删除这条视频的字幕缓存？')) return;
+    if (!confirm(T('删除这条视频的字幕缓存？', 'Delete the saved subtitles of this video?'))) return;
     await XLS.bg('cache.delete', { key });
     return cacheSummary();
   }
@@ -455,7 +456,7 @@ $('#cache').addEventListener('click', async (e) => {
 });
 
 $('#clear-all').addEventListener('click', async () => {
-  if (!confirm('清空全部字幕缓存？清空后再看这些视频要重新调用 API。')) return;
+  if (!confirm(T('清空全部字幕缓存？清空后再看这些视频要重新调用 API。', 'Delete all saved subtitles? Watching these videos again will use your API keys again.'))) return;
   await XLS.bg('cache.clear');
   cacheSummary();
 });
@@ -473,6 +474,8 @@ const autosave = (e) => {
 };
 document.querySelector('main').addEventListener('input', autosave);
 document.querySelector('main').addEventListener('change', autosave);
+// 界面语言：存好以后 i18n.js 发现语言变了，页面自己重新载入（ui/en.js）
+$('#uiLang').addEventListener('change', async (e) => { clearTimeout(saveTimer); saveTimer = 0; const s = collect(await XLS.loadSettings()); await chrome.storage.local.set({ settings: { ...s, uiLang: e.target.value }, settingsBy: `${ME}:${++saveNo}` }); });
 document.querySelectorAll('input[id^="key-"]').forEach((el) => el.addEventListener('input', () => { $('#dot-' + el.id.slice(4))?.classList.remove('bad'); keyDots(); }));
 ['#fontSize', '#bottomOffset', '#subtitleMode', '#targetLang'].forEach((id) => { $(id).addEventListener('input', preview); $(id).addEventListener('change', preview); });
 
@@ -487,7 +490,7 @@ function paintCpa(show) {
   $('#cpaRow').hidden = !show;
   document.querySelectorAll('.xvia').forEach((el) => { el.innerHTML = XLSRoute.X_LINES.filter((l) => show || l.id !== 'cpa').map((l) => `<option value="${l.id}">${l.name}</option>`).join(''); });
 }
-const EFFORT_NAMES = { none: '不想，最快', low: '短', medium: '中等', high: '长', xhigh: '很长', max: '最长' };
+const EFFORT_NAMES = { none: T('不想，最快', 'None, fastest'), low: T('短', 'Short'), medium: T('中等', 'Medium'), high: T('长', 'Long'), xhigh: T('很长', 'Very long'), max: T('最长', 'Longest') };
 let modelLists = {};
 async function fetchClaudeModels(key) {
   const out = [];
@@ -507,9 +510,9 @@ async function fetchClaudeModels(key) {
 }
 async function fetchCpaModels(key) {
   const r = await fetch(cpaBase() + '/models', { headers: { Authorization: 'Bearer ' + key } });
-  if (!r.ok) throw new Error('本机 CPA ' + r.status);
+  if (!r.ok) throw new Error(T('本机 CPA ', 'Local CPA ') + r.status);
   return ((await r.json()).data || []).map((m) => m.id).filter(XLSRoute.cpaTextModel).sort()
-    .map((id) => ({ id, name: id, efforts: XLSRoute.cpaEfforts(id), group: /^grok/.test(id) ? 'Grok（SuperGrok 订阅）' : 'GPT（ChatGPT / Codex 订阅）' }));
+    .map((id) => ({ id, name: id, efforts: XLSRoute.cpaEfforts(id), group: /^grok/.test(id) ? T('Grok（SuperGrok 订阅）', 'Grok (SuperGrok subscription)') : T('GPT（ChatGPT / Codex 订阅）', 'GPT (ChatGPT / Codex subscription)') }));
 }
 async function getModels(url, headers, line) {
   const r = await fetch(url, { headers });
@@ -524,7 +527,7 @@ const FETCH_MODELS = {
   openai: (key) => getModels('https://api.openai.com/v1/models', { Authorization: 'Bearer ' + key }, 'openai'),
   gemini: (key) => getModels('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { 'X-Goog-Api-Key': key }, 'gemini'),
   qwen: (key) => getModels(`https://${$('#qwen-region').value === 'ap-southeast-1' ? 'dashscope-intl' : 'dashscope'}.aliyuncs.com/compatible-mode/v1/models`, { Authorization: 'Bearer ' + key }, 'qwen'),
-  compat: (key) => { if (!/^https:\/\//.test(compatBase())) throw new Error('地址要用 https://'); return getModels(compatBase() + '/models', { Authorization: 'Bearer ' + key }, 'compat'); },
+  compat: (key) => { if (!/^https:\/\//.test(compatBase())) throw new Error(T('地址要用 https://', 'the address must start with https://')); return getModels(compatBase() + '/models', { Authorization: 'Bearer ' + key }, 'compat'); },
 };
 async function refreshModels(force) {
   ({ modelLists = {} } = await chrome.storage.local.get('modelLists'));
@@ -536,14 +539,14 @@ async function refreshModels(force) {
     if (!key) return;
     if (!force && modelLists[id]?.list?.length && now - modelLists[id].at < 6 * 3600e3) return;
     try { modelLists[id] = { at: now, list: await FETCH_MODELS[id](key) }; }
-    catch (e) { msg.push(`${lineName(id)} 的模型没取到（${e.message.includes('fetch') ? '连不上' : e.message}）`); }
+    catch (e) { msg.push(T(`${lineName(id)} 的模型没取到（${e.message.includes('fetch') ? '连不上' : e.message}）`, `Couldn’t get the ${lineName(id)} models (${e.message.includes('fetch') ? 'can’t connect' : e.message})`)); }
   }));
   await chrome.storage.local.set({ modelLists });
-  $('#xModelsMsg').textContent = msg.length ? ' ' + msg.join('；') : force ? ' 已刷新' : '';
+  $('#xModelsMsg').textContent = msg.length ? ' ' + msg.join(T('；', '; ')) : force ? T(' 已刷新', ' Refreshed') : '';
   renderXRoutes();
 }
 // 「其他模型」：选一家就填好地址；填了 Key 就把它有哪些模型列出来
-$('#tlPreset').innerHTML = XLSRoute.PRESETS.map((p) => `<option value="${p.id}">${p.name}</option>`).join('') + '<option value="">自己填地址</option>';
+$('#tlPreset').innerHTML = XLSRoute.PRESETS.map((p) => `<option value="${p.id}">${p.name}</option>`).join('') + T('<option value="">自己填地址</option>', '<option value="">Enter an address</option>');
 function paintPreset() {
   const p = XLSRoute.presetOf($('#tlBase').value) || (!$('#tlBase').value && !$('#tlKey').value ? XLSRoute.PRESETS[0] : null);
   $('#tlPreset').value = presetNow = p ? p.id : '';
@@ -582,7 +585,7 @@ async function compatModels() {
     modelLists.compat = { at: Date.now(), list };
     await chrome.storage.local.set({ modelLists });
     $('#tlModels').innerHTML = list.map((m) => `<option value="${esc(m.id)}"></option>`).join('');
-    if (!$('#tlModel').value) { $('#res-compat').className = 'res'; $('#res-compat').textContent = `这一家有 ${list.length} 个模型，点模型名那一格选一个`; }
+    if (!$('#tlModel').value) { $('#res-compat').className = 'res'; $('#res-compat').textContent = T(`这一家有 ${list.length} 个模型，点模型名那一格选一个`, `${list.length} models available. Click the model name box to pick one`); }
   } catch (e) {} // 取不到就自己填
 }
 ['#tlKey', '#tlBase'].forEach((id) => $(id).addEventListener('change', compatModels));
@@ -597,11 +600,11 @@ function renderXRoutes() {
     $(`#${f}Via`).value = via;
     const list = [...(modelLists[via]?.list || [])];
     if (via === 'compat' && !cur.model) cur.model = $('#tlModel').value.trim();
-    if (!cur.model) list.unshift({ id: '', name: '先在「API Key」里选模型', efforts: [] });
-    else if (!list.some((m) => m.id === cur.model)) list.unshift({ id: cur.model, name: cur.model, efforts: via === 'claude' ? ['low', 'medium', 'high'] : XLSRoute.lineEfforts(via, cur.model), group: '当前选的' });
+    if (!cur.model) list.unshift({ id: '', name: T('先在「API Key」里选模型', 'Pick a model under “API keys” first'), efforts: [] });
+    else if (!list.some((m) => m.id === cur.model)) list.unshift({ id: cur.model, name: cur.model, efforts: via === 'claude' ? ['low', 'medium', 'high'] : XLSRoute.lineEfforts(via, cur.model), group: T('当前选的', 'Current choice') });
     const groups = [...new Set(list.map((m) => m.group || ''))];
     $(`#${f}ModelSel`).innerHTML = groups.map((g) => {
-      const opts = list.filter((m) => (m.group || '') === g).map((m) => `<option value="${esc2(m.id)}">${esc2(m.name)}${m.image === false && f === 'xAnalyze' ? ' · 看不了图' : ''}</option>`).join('');
+      const opts = list.filter((m) => (m.group || '') === g).map((m) => T(`<option value="${esc2(m.id)}">${esc2(m.name)}${m.image === false && f === 'xAnalyze' ? ' · 看不了图' : ''}</option>`, `<option value="${esc2(m.id)}">${esc2(m.name)}${m.image === false && f === 'xAnalyze' ? ' · can’t see images' : ''}</option>`)).join('');
       return g ? `<optgroup label="${esc2(g)}">${opts}</optgroup>` : opts;
     }).join('');
     $(`#${f}ModelSel`).value = cur.model;
@@ -609,12 +612,12 @@ function renderXRoutes() {
     const effs = m?.efforts || [];
     if (effs.length && !effs.includes(cur.effort)) cur.effort = effs.includes(def[via][1]) ? def[via][1] : effs.includes('low') ? 'low' : effs[0];
     if (!effs.length) cur.effort = '';
-    $(`#${f}EffortSel`).innerHTML = effs.length ? effs.map((e) => `<option value="${e}">${EFFORT_NAMES[e] || e}</option>`).join('') : '<option value="">默认</option>';
+    $(`#${f}EffortSel`).innerHTML = effs.length ? effs.map((e) => `<option value="${e}">${EFFORT_NAMES[e] || e}</option>`).join('') : T('<option value="">默认</option>', '<option value="">Default</option>');
     $(`#${f}EffortSel`).value = cur.effort;
     const ks = { keys: { gemini: $('#key-gemini').value.trim(), geminiPaid: $('#key-geminiPaid').value.trim(), openai: $('#key-openai').value.trim(), claude: $('#key-claude').value.trim(), qwen: $('#key-qwen').value.trim(), cpa: $('#key-cpa').value.trim() },
       tlCompat: { base: compatBase(), key: $('#tlKey').value.trim(), model: $('#tlModel').value.trim() }, [f + 'Via']: via };
     const next = XLSRoute.xOrder(ks, f)[0];
-    $(`#${f}ModelNote`).textContent = XLSRoute.xKey(ks, via) ? '' : next ? `${lineName(via)} 还没填 Key，现在用的是${lineName(next)}` : `${lineName(via)} 还没填 Key`;
+    $(`#${f}ModelNote`).textContent = XLSRoute.xKey(ks, via) ? '' : next ? T(`${lineName(via)} 还没填 Key，现在用的是${lineName(next)}`, `No key for ${lineName(via)} yet, using ${lineName(next)} for now`) : T(`${lineName(via)} 还没填 Key`, `No key for ${lineName(via)} yet`);
   }
 }
 function xRouteSettings() {
@@ -631,7 +634,7 @@ function xRouteSettings() {
 document.querySelectorAll('.xvia').forEach((el) => el.addEventListener('change', () => { xSel[el.dataset.feat].via = el.value; renderXRoutes(); refreshModels(false); }));
 document.querySelectorAll('.xmodel').forEach((el) => el.addEventListener('change', () => { const s = xSel[el.dataset.feat]; s[s.via].model = el.value; renderXRoutes(); }));
 document.querySelectorAll('.xeffort').forEach((el) => el.addEventListener('change', () => { const s = xSel[el.dataset.feat]; s[s.via].effort = el.value; }));
-$('#xModelsRefresh').addEventListener('click', () => { $('#xModelsMsg').textContent = ' 刷新中…'; refreshModels(true); });
+$('#xModelsRefresh').addEventListener('click', () => { $('#xModelsMsg').textContent = T(' 刷新中…', ' Refreshing…'); refreshModels(true); });
 ['#key-claude', '#key-cpa', '#cpaBase', '#key-openai', '#key-gemini', '#key-qwen'].forEach((id) => $(id).addEventListener('change', () => refreshModels(true)));
 $('#tlModel').addEventListener('change', () => { for (const f of Object.keys(XLSRoute.X_FEATS)) xSel[f].compat.model = $('#tlModel').value.trim(); renderXRoutes(); });
 
@@ -687,7 +690,9 @@ function preview() {
   box.querySelector('.pv-tgt').style.display = mode === 'source' ? 'none' : '';
   const l = XLS.LANGS.find((x) => x.id === $('#targetLang').value);
   const SAMPLE = { 'zh-Hans': '感谢大家今晚到场。', 'zh-Hant': '感謝大家今晚到場。', ja: '今夜はお集まりいただきありがとうございます。', ko: '오늘 밤 와 주셔서 감사합니다.', en: 'Thank you all for coming tonight.' };
-  box.querySelector('.pv-tgt').textContent = SAMPLE[l?.id] || `（${l?.name || ''}译文）`;
+  // 翻成英文时，原文那行换成别的语言，不然上下两行一样
+  box.querySelector('.pv-src').textContent = l?.id === 'en' ? 'Gracias a todos por venir esta noche.' : SAMPLE.en;
+  box.querySelector('.pv-tgt').textContent = SAMPLE[l?.id] || T(`（${l?.name || ''}译文）`, `(${l?.name || ''} translation)`);
 }
 
 // ---- 现在能用什么：每个功能用的是哪一家 ----
@@ -700,25 +705,25 @@ async function renderStatus() {
     const ts = st?.[t];
     if (!ts || !ts.order.length) return '';
     const nm = (id) => ts.cands.find((c) => c.id === id)?.short || id;
-    return ts.order.slice(0, n).map(nm).join(' → ') + (ts.order.length > n ? ' …' : '') + (ts.mode === 'fixed' ? '（固定）' : '');
+    return ts.order.slice(0, n).map(nm).join(' → ') + (ts.order.length > n ? ' …' : '') + (ts.mode === 'fixed' ? T('（固定）', ' (always)') : '');
   };
   const ln = names(s.liveUse === 'voice' ? 'voice' : 'live') || names('voice'), rn = s.lookahead ? names('replay') : '', tn = names('text');
-  row('没有字幕的视频、直播', ln || rn ? 'ok' : 'warn', ln || rn ? '能用' : '缺 Key', ln || rn ? ln || rn : '填 Gemini、千问或 OpenAI', ln || rn ? 'adv' : 'keys');
-  if (s.ownSubs === 'off') row('自带外文字幕的视频', 'no', '已关', '现在总是听声音', 'video');
-  else row('自带外文字幕的视频', tn ? 'ok' : 'warn', tn ? '能用' : '缺 Key', tn || '随便填一家', tn ? 'adv' : 'keys');
-  row('「同」中文配音', k.qwen ? 'ok' : ln ? 'warn' : 'no', k.qwen ? '能用' : ln ? '只有直播能用' : '不能用', k.qwen ? '点了才花钱' : ln ? '回放视频要配音，得填千问' : '填千问', k.qwen ? 'adv' : 'keys');
+  row(T('没有字幕的视频、直播', 'Videos without subtitles, live streams'), ln || rn ? 'ok' : 'warn', ln || rn ? T('能用', 'Ready') : T('缺 Key', 'Needs a key'), ln || rn ? ln || rn : T('填 Gemini、千问或 OpenAI', 'Add Gemini, Qwen or OpenAI'), ln || rn ? 'adv' : 'keys');
+  if (s.ownSubs === 'off') row(T('自带外文字幕的视频', 'Videos with subtitles in another language'), 'no', T('已关', 'Off'), T('现在总是听声音', 'Always translating from the audio'), 'video');
+  else row(T('自带外文字幕的视频', 'Videos with subtitles in another language'), tn ? 'ok' : 'warn', tn ? T('能用', 'Ready') : T('缺 Key', 'Needs a key'), tn || T('随便填一家', 'Add any provider'), tn ? 'adv' : 'keys');
+  row(T('「同」中文配音', '“Dub”: translated voice'), k.qwen ? 'ok' : ln ? 'warn' : 'no', k.qwen ? T('能用', 'Ready') : ln ? T('只有直播能用', 'Live only') : T('不能用', 'Not available'), k.qwen ? T('点了才花钱', 'Only costs money when you click it') : ln ? T('回放视频要配音，得填千问', 'Dubbing recorded videos needs a Qwen key') : T('填千问', 'Add a Qwen key'), k.qwen ? 'adv' : 'keys');
   const xr = (f) => XLSRoute.xOrder(s, f).slice(0, 2).map(lineName).join(' → ');
   const x1 = xr('xAnalyze'), x2 = xr('xEdit');
-  if (!s.xPostTools) row('X 帖子「翻」「析」', 'no', '已关', '帖子上不加按钮', 'x');
-  else row('X 帖子「翻」「析」', x1 ? 'ok' : 'warn', x1 ? '能用' : '缺 Key', x1 || '随便填一家', x1 ? 'x' : 'keys');
-  if (!s.xEditTool) row('X 写回复「改」「英」', 'no', '已关', '回复框里不加按钮', 'x');
-  else row('X 写回复「改」「英」', x2 ? 'ok' : 'warn', x2 ? '能用' : '缺 Key', x2 || '随便填一家', x2 ? 'x' : 'keys');
-  $('#status').innerHTML = rows.map((r) => `<div class="st"><span class="badge ${r.state}">${esc(r.badge)}</span><div><div class="lbl">${esc(r.name)}</div><div class="desc">${esc(r.desc)}</div></div><button class="go" type="button" data-go="${r.go}" title="去设置" aria-label="去设置${esc(r.name)}">›</button></div>`).join('');
+  if (!s.xPostTools) row(T('X 帖子「翻」「析」', 'X posts: translate and explain'), 'no', T('已关', 'Off'), T('帖子上不加按钮', 'No buttons on posts'), 'x');
+  else row(T('X 帖子「翻」「析」', 'X posts: translate and explain'), x1 ? 'ok' : 'warn', x1 ? T('能用', 'Ready') : T('缺 Key', 'Needs a key'), x1 || T('随便填一家', 'Add any provider'), x1 ? 'x' : 'keys');
+  if (!s.xEditTool) row(T('X 写回复「改」「英」', 'X replies: “Fix” and “EN”'), 'no', T('已关', 'Off'), T('回复框里不加按钮', 'No buttons in the reply box'), 'x');
+  else row(T('X 写回复「改」「英」', 'X replies: “Fix” and “EN”'), x2 ? 'ok' : 'warn', x2 ? T('能用', 'Ready') : T('缺 Key', 'Needs a key'), x2 || T('随便填一家', 'Add any provider'), x2 ? 'x' : 'keys');
+  $('#status').innerHTML = rows.map((r) => `<div class="st"><span class="badge ${r.state}">${esc(r.badge)}</span><div><div class="lbl">${esc(r.name)}</div><div class="desc">${esc(r.desc)}</div></div><button class="go" type="button" data-go="${r.go}" title="${T('去设置', 'Open settings')}" aria-label="${T('去设置', 'Open settings: ')}${esc(r.name)}">›</button></div>`).join('');
 }
 $('#status').addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) showPanel(b.dataset.go); });
 
 // ---- 让 AI 帮你配：复制一段说明，里面不带任何 Key ----
-const AI_TEXT = `请帮我配置 Chrome 插件「实时双语字幕」。我会把 API Key 一起发给你。
+const AI_TEXT = T(`请帮我配置 Chrome 插件「实时双语字幕」。我会把 API Key 一起发给你。
 
 1. 找到插件的 extension 文件夹（里面有 manifest.json，name 是「实时双语字幕」）。找不到就问我；我也可以在 chrome://extensions 里点插件的「详情」，看「来源」那一行。
 2. 在这个文件夹里新建 keys.local.json。已经有这个文件就只改要改的，别的留着。格式：
@@ -735,11 +740,27 @@ const AI_TEXT = `请帮我配置 Chrome 插件「实时双语字幕」。我会�
 ${XLSRoute.PRESETS.map((p) => `     ${p.name}：${p.base}${p.model ? '（模型 ' + p.model + '）' : ''}`).join('\n')}
      模型名请用我的 Key 查 base + /models，挑一个又快又便宜的对话模型。
 3. 每把 Key 用一次最小的请求试一下，告诉我哪些能用。不要把 Key 打印出来，也不要提交到 git。Mac 和 Linux 上把文件权限设成只有我能读（chmod 600）。
-4. 写好后告诉我：点一下浏览器右上角的插件图标就生效。插件只会填还空着的 Key；要换掉已经填过的，让我在设置页里改。`;
+4. 写好后告诉我：点一下浏览器右上角的插件图标就生效。插件只会填还空着的 Key；要换掉已经填过的，让我在设置页里改。`, `Please set up the Chrome extension “Live Bilingual Subtitles” for me. I will send you my API keys together with this message.
+1. Find the extension’s folder, called extension (it has a manifest.json; the display name is in _locales). If you can’t find it, ask me. I can also open chrome://extensions, click “Details” on the extension and look at the “Source” line.
+2. Create keys.local.json in that folder. If the file already exists, only change what needs changing and keep the rest. Format:
+{
+  "geminiFreeTier": true,
+  "keys": { "gemini": "", "openai": "", "claude": "", "qwen": "" },
+  "qwen": { "region": "cn-beijing", "workspaceId": "" },
+  "tlCompat": { "base": "", "model": "", "key": "" }
+}
+   - Fill in the providers I gave you keys for and leave the others empty. One provider is enough.
+   - geminiFreeTier: set it to false if the Gemini project is linked to a paid billing account.
+   - qwen.region: cn-beijing for Beijing, ap-southeast-1 for Singapore (international).
+   - tlCompat is for OpenAI-compatible APIs such as DeepSeek and Kimi. base, model and key are all required. Addresses:
+${XLSRoute.PRESETS.map((p) => `     ${p.name}: ${p.base}${p.model ? ' (model ' + p.model + ')' : ''}`).join('\n')}
+     For the model name, query base + /models with my key and pick a fast, cheap chat model.
+3. Try each key once with the smallest possible request and tell me which ones work. Never print the keys and never commit them to git. On Mac and Linux, make the file readable only by me (chmod 600).
+4. When you are done, tell me to click the extension icon at the top right of the browser: that makes it take effect. The extension only fills in keys that are still empty; to replace a key that is already there, I have to change it on the settings page.`);
 $('#aiCopy').addEventListener('click', async () => {
   const out = $('#res-ai');
-  try { await navigator.clipboard.writeText(AI_TEXT); out.className = 'res ok'; out.textContent = '✓ 复制好了。发给你的 AI，再把 Key 发给它'; }
-  catch (e) { out.className = 'res bad'; out.textContent = '✗ 没复制成：' + e.message; }
+  try { await navigator.clipboard.writeText(AI_TEXT); out.className = 'res ok'; out.textContent = T('✓ 复制好了。发给你的 AI，再把 Key 发给它', '✓ Copied. Send it to your AI, then send it your keys'); }
+  catch (e) { out.className = 'res bad'; out.textContent = T('✗ 没复制成：', '✗ Couldn’t copy: ') + e.message; }
 });
 
 // 打开设置页时也从备份文件填一次空着的 Key（和后台 importLocalKeys 一样只填空的）：文件里新加了 Key，刷新设置页就生效，不用重新加载插件
@@ -758,11 +779,11 @@ async function fillFromBackupFile() {
   if (typeof j.geminiFreeTier === 'boolean' && !had.gemini && keys.gemini) s.geminiFreeTier = j.geminiFreeTier;
   if (j.qwen?.region && !had.qwen && keys.qwen) s.qwen = { region: j.qwen.region, workspaceId: j.qwen.workspaceId || '' };
   s.keys = keys;
-  await chrome.storage.local.set(old ? { settings: s } : { settings: s, settingsRev: 4 });
+  await chrome.storage.local.set(old ? { settings: s } : { settings: s, settingsRev: 5 });
   return n;
 }
 
 fillFromBackupFile().catch(() => 0).then((n) => load().then(() => {
   showPanel(location.hash.slice(1) || 'keys'); renderUsage(); cacheSummary(); backupState();
-  if (n) { const out = $('#res-backup'); out.className = 'res ok'; out.textContent = `✓ 从备份文件填回了 ${n} 个空着的 Key`; }
+  if (n) { const out = $('#res-backup'); out.className = 'res ok'; out.textContent = T(`✓ 从备份文件填回了 ${n} 个空着的 Key`, `✓ Filled in ${n} missing key${n === 1 ? '' : 's'} from the backup file`); }
 }));

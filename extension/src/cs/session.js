@@ -67,7 +67,7 @@
       if (on === this.dub || this.stopped) return;
       if (on && !this._liveMode && !this.baseSettings.keys.qwen) {
         this.ui.setDub(false);
-        this.ui.message('「同」要千问 Key：用它合成译文语音。到设置页「API Key」里填上千问的 Key', 8000);
+        this.ui.message(T('「同」要千问 Key：用它合成译文语音。到设置页「API Key」里填上千问的 Key', '“Dub” needs a Qwen key to create the translated voice. Add one under “API keys” in settings'), 8000);
         return;
       }
       this.dub = on;
@@ -81,7 +81,7 @@
       if (!on || this._liveMode) this._duck(on);
       if (!on && this.dubPlayer) this.dubPlayer.stop();
       if (!this._liveMode) {
-        this.ui.message(on ? '同传语音已开：按字幕配音，按每个人的男女、年龄挑音色' : '同传语音已关：只出字幕', on ? 6000 : 4000);
+        this.ui.message(on ? T('同传语音已开：按字幕配音，按每个人的男女、年龄挑音色', 'Dubbing on: the subtitles are read aloud, with a voice picked for each speaker’s gender and age') : T('同传语音已关：只出字幕', 'Dubbing off: subtitles only'), on ? 6000 : 4000);
         return;
       }
       // 开了「同」优先用千问（能跟着说话人换音色），关了换回省钱的顺序
@@ -90,11 +90,11 @@
       if (this.routes) {
         this.routes = XLS.route(this.baseSettings, this._health || {});
         const want = this.routes[0];
-        if (this.cur && want && want.id !== this.cur.id) { note = `，改用${want.name}`; this._switchRoute(0); }
+        if (this.cur && want && want.id !== this.cur.id) { note = T(`，改用${want.name}`, `, now using ${want.name}`); this._switchRoute(0); }
       }
       if (!note && this.provider && this.provider.id !== 'openai') { this.provider.maxSessionSec = 0; this.nextRotateAt = 0; } // 同一家：主循环会无缝换一条（Gemini、千问要换连接才能开关语音）
-      if (on && !note && this.cur && this.cur.provider !== 'qwen') note = `（${this.cur.name}的配音可能不跟着说话人换男女；填了千问 Key 会改用千问）`;
-      this.ui.message((on ? '同传语音已开：播放译文语音、原声压低' : '同传语音已关：只出字幕') + note, 5000);
+      if (on && !note && this.cur && this.cur.provider !== 'qwen') note = T(`（${this.cur.name}的配音可能不跟着说话人换男女；填了千问 Key 会改用千问）`, ` (the ${this.cur.name} voice may not match each speaker’s gender; add a Qwen key to use Qwen instead)`);
+      this.ui.message((on ? T('同传语音已开：播放译文语音、原声压低', 'Dubbing on: playing the translated voice, original audio lowered') : T('同传语音已关：只出字幕', 'Dubbing off: subtitles only')) + note, 5000);
     }
     _playDub(a) {
       if (!this.dub) return;
@@ -135,8 +135,8 @@
       }
       const t = new XLS.TabAudioCapture(this.video, this.meta.sampleRate, onChunk);
       try { await t.start(); return t; } catch (e) {
-        if (e.needTab) throw new Error((useTab ? '' : '这个视频不让插件直接取声音（视频来自别的域名或有版权加密）。') +
-          '点一下浏览器右上角的插件图标（或按 Alt+Shift+Y），改成整页取声音：你能听到的声音都能翻译');
+        if (e.needTab) throw new Error((useTab ? '' : T('这个视频不让插件直接取声音（视频来自别的域名或有版权加密）。', 'This video doesn’t let the extension read its audio (it comes from another domain or is copy-protected). ')) +
+          T('点一下浏览器右上角的插件图标（或按 Alt+Shift+Y），改成整页取声音：你能听到的声音都能翻译', 'Click the extension icon at the top right of the browser (or press Alt+Shift+Y) to use the whole tab’s audio instead: anything you can hear can be translated'));
         throw e;
       }
     }
@@ -157,7 +157,7 @@
       if (d > this._dur + 2) { this._dur = d; this._durGrew++; }
       if (this._durGrew >= 2) {
         this.liveFlag = true;
-        if (this.la) { this.la.reset(); this.la = null; this.ui.message('这是直播，改成实时翻译', 4000); }
+        if (this.la) { this.la.reset(); this.la = null; this.ui.message(T('这是直播，改成实时翻译', 'This is a live stream, switching to live translation'), 4000); }
       }
     }
 
@@ -180,14 +180,14 @@
     // 播放器上「译」旁边的小标签：现在用的是谁；点开能手动换
     _showModel() {
       if (!this.ui.setModel) return;
-      if (this.cc) return this.ui.setModel({ label: this._tlVia ? '字幕·' + this._tlVia : '自带字幕', tip: `翻视频自带的${this.cc.label || ''}字幕${this._tlVia ? '，文字翻译用 ' + this._tlVia : ''}`, menu: null });
-      if (this._mk === 'la' && this.la && this.la.usable && !this.isLive) return this.ui.setModel({ label: '提前·Gemini', tip: '回放：Gemini Transcribe 提前听写，再翻文字' + (this._tlVia ? '（' + this._tlVia + '）' : ''), menu: null });
+      if (this.cc) return this.ui.setModel({ label: this._tlVia ? T('字幕·', 'CC·') + this._tlVia : T('自带字幕', 'Own subs'), tip: T(`翻视频自带的${this.cc.label || ''}字幕${this._tlVia ? '，文字翻译用 ' + this._tlVia : ''}`, `Translating the video’s own ${this.cc.label || ''} subtitles${this._tlVia ? ', text translated by ' + this._tlVia : ''}`), menu: null });
+      if (this._mk === 'la' && this.la && this.la.usable && !this.isLive) return this.ui.setModel({ label: T('提前·Gemini', 'Ahead·Gemini'), tip: T('回放：Gemini Transcribe 提前听写，再翻文字', 'Recorded video: Gemini Transcribe transcribes ahead, then the text is translated') + (this._tlVia ? T('（', ' (') + this._tlVia + T('）', ')') : ''), menu: null });
       const r = this.cur;
       if (!r) return;
       const asr = r.tier === 'live';
       this.ui.setModel({
         label: r.short + (asr && this._tlVia ? '+' + this._tlVia : ''),
-        tip: `${XLSRoute.TIERS[r.tier]?.name || ''}：${r.name}` + (asr ? `，译文由文字翻译${this._tlVia ? '（' + this._tlVia + '）' : ''}补上` : '') + '。点这里手动换',
+        tip: T(`${XLSRoute.TIERS[r.tier]?.name || ''}：${r.name}`, `${XLSRoute.TIERS[r.tier]?.name || ''} · ${r.name}`) + (asr ? T(`，译文由文字翻译${this._tlVia ? '（' + this._tlVia + '）' : ''}补上`, `, translated by the text translation model${this._tlVia ? ' (' + this._tlVia + ')' : ''}`) : '') + T('。点这里手动换', '. Click to switch'),
         menu: this.routes.map((x, i) => ({ i, name: x.name, tier: XLSRoute.TIERS[x.tier]?.name || '', on: i === this.ri, bad: x.bad ? XLSRoute.badText(x.bad) : '' })),
       });
     }
@@ -197,7 +197,7 @@
       const r = this.routes[i];
       if (this.halted) { this.halted = false; if (this.audio) this.audio.active = true; this.ui.setState('connecting'); }
       this._switchRoute(i);
-      this.ui.message(`改用 ${r.name}`, 2500);
+      this.ui.message(T(`改用 ${r.name}`, `Now using ${r.name}`), 2500);
     }
     // 这一家用不了（额度用完、Key 不对、欠费、没开通、连不上）：记下原因和多久别再用，悄悄换下一家；都不行才报错停下
     _routeFail(msg) {
@@ -217,7 +217,7 @@
       let next = this.ri + 1;
       if (entry && (entry.kind === 'auth' || entry.kind === 'billing')) while (this.routes && next < this.routes.length && this.routes[next].cred === r.cred) next++;
       if (!this.routes || next >= this.routes.length) {
-        return this.fail(this.routes && this.routes.length > 1 ? `能用的几家都试过了，最后一家（${r.name}）：${msg}` : msg);
+        return this.fail(this.routes && this.routes.length > 1 ? T(`能用的几家都试过了，最后一家（${r.name}）：${msg}`, `Tried every available provider. The last one (${r.name}): ${msg}`) : msg);
       }
       this._flushUsage();
       this.connGen++;
@@ -227,8 +227,8 @@
       this.drops = [];
       this._useRoute(next);
       // 只说一句：谁用不了（大概原因）、换成谁。详细原因在小标签的菜单和设置页里
-      const why = entry ? XLSRoute.WHY[entry.kind] : '出错';
-      this.ui.message(`${r.short} ${why}，已换成 ${this.cur.short}`, 3500);
+      const why = entry ? XLSRoute.WHY[entry.kind] : T('出错', 'error');
+      this.ui.message(T(`${r.short} ${why}，已换成 ${this.cur.short}`, `${r.short}: ${why}. Switched to ${this.cur.short}`), 3500);
       this._ensureRate();
     }
     // 主动换到第 i 家（开关「同」时）：旧连接收尾，主循环接着用新的一家连
@@ -275,7 +275,7 @@
         if (cc) {
           this.cc = cc;
           cc.start();
-          this.ui.message(`用视频自带的${cc.label}字幕翻译，不用听声音`, 4000);
+          this.ui.message(T(`用视频自带的${cc.label}字幕翻译，不用听声音`, `Translating the video’s own ${cc.label} subtitles, no need to listen`), 4000);
           this._startLoop();
           return;
         }
@@ -288,7 +288,7 @@
       const cc = this.cc;
       this.cc = null;
       cc.stop();
-      this.ui.message('自带字幕翻译失败（' + cc.err + '），改成听声音翻译', 6000);
+      this.ui.message(T('自带字幕翻译失败（', 'Couldn’t translate the video’s own subtitles (') + cc.err + T('），改成听声音翻译', '); translating from the audio instead'), 6000);
       try { await this._startAudio(true); } catch (e) {
         if (this.stopped) return;
         this.ui.setState('err', e.message);
@@ -341,7 +341,7 @@
       if (mk !== this._mk) { this._mk = mk; this._showModel(); }
       if (this.la && !laOn && !this.laFellBack && !adNow) {
         this.laFellBack = true;
-        this.ui.message('提前翻译用不了（' + this.la.err + '），改成实时翻译', 6000);
+        this.ui.message(T('提前翻译用不了（', 'Can’t translate ahead (') + this.la.err + T('），改成实时翻译', '); switching to live translation'), 6000);
       }
       const needLive = playing && hasAudio && !cachedNow && !laOn;
       const preconnect = playing && hasAudio && cachedNow && !laOn && !inRanges(covered, t + PRECONNECT_SEC);
@@ -368,7 +368,7 @@
         else if (this.connecting && needLive) this.ui.setState('connecting');
         else if (laOn && !cachedNow && playing) this.ui.setState('prefetch');
         else this.ui.setState(cachedNow ? 'cached' : 'paused');
-        if (playing && !hasAudio && !cachedNow && !laOn) this.ui.message(this.audioErr ? '⚠ ' + this.audioErr : '这个视频还没有可抓取的声音', this.audioErr ? 4000 : 1500);
+        if (playing && !hasAudio && !cachedNow && !laOn) this.ui.message(this.audioErr ? '⚠ ' + this.audioErr : T('这个视频还没有可抓取的声音', 'This video has no audio to capture yet'), this.audioErr ? 4000 : 1500);
       }
 
       this.provider && this.provider.tick();
@@ -426,7 +426,7 @@
         if (!this._routeSaid && mode === 'normal') {
           this._routeSaid = true;
           const skipped = this.routes.slice(this.ri + 1).filter((r) => r.bad && XLSRoute.CANDS[r.tier].findIndex((c) => c.id === r.cid) < XLSRoute.CANDS[r.tier].findIndex((c) => c.id === this.cur.cid) && r.tier === this.cur.tier);
-          if (skipped.length && !this.cur.bad) this.ui.message(`${skipped.map((r) => r.short + ' ' + XLSRoute.badText(r.bad)).join('；')}。这次用 ${this.cur.short}`, 4500);
+          if (skipped.length && !this.cur.bad) this.ui.message(T(`${skipped.map((r) => r.short + ' ' + XLSRoute.badText(r.bad)).join('；')}。这次用 ${this.cur.short}`, `${skipped.map((r) => r.short + ': ' + XLSRoute.badText(r.bad)).join('; ')}. Using ${this.cur.short} this time`), 4500);
         }
         if (this.cur && !this.cur.nokey) XLS.bg('tier.good', { tier: this.cur.tier, cid: this.cur.cid }).catch(() => {});
       } catch (e) {
@@ -435,7 +435,7 @@
           // 旧连接还能用：30 秒后再试，连续失败 3 次就提示
           this.rotateFails = (this.rotateFails || 0) + 1;
           this.nextRotateAt = performance.now() + 30000;
-          if (this.rotateFails >= 3) this.ui.message('换新连接一直失败：' + e.message, 8000);
+          if (this.rotateFails >= 3) this.ui.message(T('换新连接一直失败：', 'Reconnecting keeps failing: ') + e.message, 8000);
         } else {
           this._routeFail(e.message || String(e));
         }
@@ -459,7 +459,7 @@
       // 听写 + 翻文字：文字翻译换了家、或者各家都翻不了，说一句（原文照常出）
       p.on('note', (n) => {
         if (n.tl && n.tl !== this._tlVia) { this._tlVia = n.tl; this._showModel(); }
-        if (n.tlErr && p === this.provider) this.ui.message('原文照常出，译文暂时翻不了：' + String(n.tlErr).slice(0, 80), 6000);
+        if (n.tlErr && p === this.provider) this.ui.message(T('原文照常出，译文暂时翻不了：', 'The original text keeps showing, but it can’t be translated right now: ') + String(n.tlErr).slice(0, 80), 6000);
       });
       // OpenAI / 千问：只在这次握手期间、只对这个地址加鉴权头，握手结束立即撤掉
       let ruleId = null;
@@ -471,7 +471,7 @@
       try {
         await Promise.race([
           p.connect(),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('连接超时（15 秒）')), CONNECT_TIMEOUT)),
+          new Promise((_, rej) => setTimeout(() => rej(new Error(T('连接超时（15 秒）', 'Connection timed out (15 s)'))), CONNECT_TIMEOUT)),
         ]);
       } catch (e) {
         p.close();
@@ -491,8 +491,8 @@
       this.closeRange();
       const now = performance.now();
       this.drops = this.drops.filter((t) => now - t < 120000).concat(now);
-      if (this.drops.length > 3) return this._routeFail('连接反复断开：' + msg);
-      this.ui.message('连接断开，正在重连…', 3000); // loop() 会自动重连
+      if (this.drops.length > 3) return this._routeFail(T('连接反复断开：', 'The connection keeps dropping: ') + msg);
+      this.ui.message(T('连接断开，正在重连…', 'Disconnected, reconnecting…'), 3000); // loop() 会自动重连
     }
 
     retire(p) {

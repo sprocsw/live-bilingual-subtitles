@@ -6,7 +6,7 @@
 (() => {
   const XLS = globalThis.XLS;
   const C = { FIRST: 30, BATCH: 120, AHEAD: 180, BACK: 8 };
-  const SKIP_LABEL = /^(clone|实时字幕)$/i;
+  const SKIP_LABEL = /^(clone|实时字幕|Live subtitles)$/i;
   const SENT_END = /[.!?。！？…]["'”’)）]*$/;
 
   const decode = (t) => {
@@ -29,7 +29,7 @@
         o.style = st;
       }
       for (const t of v.textTracks || []) {
-        if (t.mode === 'showing' && t.label !== '实时字幕') { t.mode = 'hidden'; o.hidden.push(t); }
+        if (t.mode === 'showing' && !XLS.TRACK_LABELS.includes(t.label)) { t.mode = 'hidden'; o.hidden.push(t); }
       }
     }
     o.reHide = () => { for (const t of o.hidden) if (t.mode === 'showing') t.mode = 'hidden'; };
@@ -164,8 +164,8 @@
 
     // 显示给用户的字幕名，例如"英文自动"
     get label() {
-      const names = { en: '英文', ja: '日文', ko: '韩文', es: '西班牙文', fr: '法文', de: '德文', ru: '俄文', zh: '中文', pt: '葡萄牙文', it: '意大利文', ar: '阿拉伯文', hi: '印地文' };
-      return (names[this.lang.split('-')[0].toLowerCase()] || this.lang || '原文') + (this.src.auto ? '（自动生成）' : '');
+      const names = { en: T('英文', 'English'), ja: T('日文', 'Japanese'), ko: T('韩文', 'Korean'), es: T('西班牙文', 'Spanish'), fr: T('法文', 'French'), de: T('德文', 'German'), ru: T('俄文', 'Russian'), zh: T('中文', 'Chinese'), pt: T('葡萄牙文', 'Portuguese'), it: T('意大利文', 'Italian'), ar: T('阿拉伯文', 'Arabic'), hi: T('印地文', 'Hindi') };
+      return (names[this.lang.split('-')[0].toLowerCase()] || this.lang || T('原文', 'original')) + (this.src.auto ? T('（自动生成）', ' (auto-generated)') : '');
     }
 
     async load() {
@@ -299,7 +299,7 @@
         // 接力换了一家（前面的额度用完或出错）：提示一下，同一家不重复提示
         if (r.via && r.via !== this.via) {
           const short = globalThis.XLSRoute?.cand('text', r.cid)?.short || r.via;
-          if (r.switched) this.s.ui.message(`${r.why} 用不了，文字翻译已换成 ${short}`, 3500);
+          if (r.switched) this.s.ui.message(T(`${r.why} 用不了，文字翻译已换成 ${short}`, `${r.why} failed; text translation switched to ${short}`), 3500);
           this.via = r.via; this.s._tlVia = short; this.s._showModel?.();
         }
         XLS.bg('usage.add', { provider: 'cc', sec: Math.max(1, Math.round(range[1] - range[0])) }).catch(() => {});
@@ -310,7 +310,7 @@
         this.fails++;
         this.err = e.message || String(e);
         XLS.log('cc translate failed', this.err);
-        if (this.fails >= 2 || /Key|地址|填全|https/.test(this.err)) { this.usable = false; this.status = 'error'; }
+        if (this.fails >= 2 || /Key|地址|填全|address|https/i.test(this.err)) { this.usable = false; this.status = 'error'; }
         else this.retryAt = performance.now() + 4000;
       } finally {
         if (gen === this.gen) this.busy = false;

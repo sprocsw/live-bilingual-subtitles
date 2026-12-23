@@ -4,7 +4,8 @@
 
   XLS.DEFAULTS = {
     provider: 'gemini',            // gemini | openai | qwen
-    targetLang: 'zh-Hans',
+    uiLang: 'auto',                // 界面语言：auto 跟着浏览器（中文 → 中文，其他 → 英文）| zh | en（i18n.js）
+    targetLang: 'zh-Hans',         // 没存过的（新装的）跟着浏览器语言，见 loadSettings
     audioSource: 'auto',           // auto 先直接从视频取声音，不行再用整页声音 | tab 总是用整页声音
     subtitleMode: 'both',          // both 原文+译文 | target 只要译文 | source 只转录（只要原文）
     fontSize: 20,                  // 视频宽 640 时的译文字号（px），视频变大变小跟着缩放；原文是它的 0.8 倍
@@ -68,15 +69,18 @@
     return !!c && c.split('-')[0] === t.split('-')[0];
   };
 
-  XLS.PROVIDERS = {
+  const providers = () => (XLS.PROVIDERS = {
     gemini: { name: 'Gemini 4 Live Translate', sampleRate: 16000, srcLatency: 1.2, tgtLatency: 2.5 },
     openai: { name: 'OpenAI gpt-realtime-translate', sampleRate: 24000, srcLatency: 1.0, tgtLatency: 2.5 },
-    qwen: { name: '千问同传 qwen3.8-livetranslate', sampleRate: 16000, srcLatency: 0.8, tgtLatency: 2.0 },
+    qwen: { name: T('千问同传 qwen3.8-livetranslate', 'Qwen qwen3.8-livetranslate'), sampleRate: 16000, srcLatency: 0.8, tgtLatency: 2.0 },
     // 第 3 档：只听写原文，译文由文字翻译补上（tgtLatency 按"说完到译文出来"估）
     'gemini-asr': { name: 'Gemini Transcribe Live 1', sampleRate: 16000, srcLatency: 1.0, tgtLatency: 3.0, asr: true, keyName: 'gemini' },
-    'qwen-asr': { name: '千问 qwen3-asr-flash-realtime', sampleRate: 16000, srcLatency: 0.8, tgtLatency: 2.5, asr: true, keyName: 'qwen' },
+    'qwen-asr': { name: T('千问 qwen3-asr-flash-realtime', 'Qwen qwen3-asr-flash-realtime'), sampleRate: 16000, srcLatency: 0.8, tgtLatency: 2.5, asr: true, keyName: 'qwen' },
     'openai-asr': { name: 'OpenAI gpt-live-transcribe', sampleRate: 24000, srcLatency: 1.0, tgtLatency: 3.0, asr: true, keyName: 'openai' },
-  };
+  });
+  providers(); XLSI18N.onChange(providers);
+  // 播放器原生全屏时用的那条字幕轨是我们自己加的，不算视频自带的
+  XLS.TRACK_LABELS = ['实时字幕', 'Live subtitles'];
 
   // ---- 直播用哪几家（route-core.js 管顺序）----
   // 只看字幕时用第 3 档（听写 + 翻文字），省钱自动换时第 3 档都不行再用第 4 档同传；开了「同」直接用第 4 档
@@ -119,6 +123,8 @@
     try { ({ settings } = await chrome.storage.local.get('settings')); }
     catch (e) { if (isDeadErr(e) || !XLS.alive()) return XLS.dead(); throw e; }
     const s = structuredClone(XLS.DEFAULTS);
+    XLSI18N.set(settings?.uiLang);
+    s.targetLang = XLSI18N.target(XLS.LANGS.map((l) => l.id));
     if (settings) {
       Object.assign(s, settings);
       s.keys = Object.fromEntries(Object.entries(XLS.DEFAULTS.keys).map(([k, d]) => [k, settings.keys?.[k] || d]));

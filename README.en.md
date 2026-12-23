@@ -6,7 +6,7 @@ A free Chrome extension for watching videos and reading X in other languages. Yo
 
 **[Download the latest zip](https://github.com/sprocsw/live-bilingual-subtitles/releases/latest)** · Chrome on Windows, Mac and Linux
 
-> **The menus and buttons are in Chinese for now.** This page tells you what each one does. You only need to change one setting to get English: click the extension icon and set **翻译成** (translate into) to **English**.
+> The menus follow your browser's language: Chinese in a Chinese browser, English everywhere else. You can switch at the top right of the settings page.
 
 <p>
 <img src="images/en-1-overview.webp" width="32%" alt="All features and the four install steps">
@@ -18,24 +18,26 @@ A free Chrome extension for watching videos and reading X in other languages. Yo
 
 | Where | Click | You get |
 |---|---|---|
-| Video on any website | 译 | Dual subtitles, on live streams too |
-| Next to 译, once subtitles are on | 同 | A voice-over |
-| X posts | 翻 | A translation, right under the post |
-| X posts | 析 | The context, key points and stance |
+| Video on any website | **Sub** | Dual subtitles, on live streams too |
+| Next to Sub, once subtitles are on | **Dub** | A voice-over |
+| X posts | Translate icon | A translation, right under the post |
+| X posts | Light bulb | The context, key points and stance |
+| X posts | Copy icon | The full text, links and quoted post |
 | X posts | ↓ | The best-quality video or full-size images |
-| X reply and post box | 改 | Your rough draft, cleaned up in the same language |
-| X reply and post box | 英 | Your draft rewritten in natural English (other languages available) |
+| X reply and post box | **Fix** | Your rough draft, cleaned up in the same language |
+| X reply and post box | **EN** | Your draft rewritten in natural English (other languages available) |
 
-改 and 英 only change the text in the box. **They never post for you.** Subtitles you've already made are kept on your computer, so watching again costs nothing, and you can export them as SRT.
+Fix and EN only change the text in the box. **They never post for you.** Subtitles you've already made are kept on your computer, so watching again costs nothing, and you can export them as SRT.
 
 ## Install (about 3 minutes)
 
 1. Get `live-bilingual-subtitles-….zip` from the [download page](https://github.com/sprocsw/live-bilingual-subtitles/releases/latest) and **unzip it** somewhere you won't delete it.
 2. Open `chrome://extensions` and turn on **Developer mode** in the top right.
 3. Click **Load unpacked** and pick the **`extension`** folder from the zip.
-4. The settings page opens by itself. Paste one API key and click **测试** (Test).
-5. Click the extension icon and set **翻译成** to **English**.
-6. Refresh any pages you already had open.
+4. The settings page opens by itself. Paste one API key and click **Test**.
+5. Refresh any pages you already had open.
+
+A new install translates into your browser's language. To change it, click the extension icon and pick another one under **Translate to**.
 
 It's worth pinning the icon: click the puzzle piece in Chrome's toolbar, then the pin.
 
@@ -51,39 +53,16 @@ It's worth pinning the icon: click the puzzle piece in Chrome's toolbar, then th
 | Claude | | ✓ | ✓ | |
 | DeepSeek, Kimi and others | | ✓ | ✓ | |
 
-DeepSeek, Kimi and similar services go under **其他模型** (Other models). Any OpenAI-compatible address works too: pick **自己填地址** (Enter my own address).
+DeepSeek, Kimi and similar services go under **Other model**. Any OpenAI-compatible address works too: pick **Enter an address**.
 
 You can also connect a ChatGPT account that has Codex, through a separate open-source program. OpenAI doesn't officially support this, and your account could be restricted. The steps and risks are in the [Chinese guide](README.md#有-codex-的可以不买-key).
-
-## The menus in English
-
-**Small window (click the extension icon)**
-
-| Chinese | English |
-|---|---|
-| 翻译这个视频 | Translate this video |
-| 没反应？改用整页声音 | Not working? Use the whole tab's sound |
-| 翻译成 | Translate into |
-| 双语 / 译文 / 原文 | Both languages / translation only / original only |
-| X 帖子按钮 | Buttons on X posts |
-| X 写回复时帮忙 | Help when writing on X |
-
-**Settings page (the icon in the top right of the small window)**
-
-| Chinese | English |
-|---|---|
-| 看视频 | Video: language, text size, position |
-| 刷 X | X: buttons, drafts, which model to use |
-| 用量和字幕 | Usage and saved subtitles |
-| 高级 | Advanced: provider order, sound source |
-| 更多 Key 选项 | More key options |
 
 ## Before you use it
 
 **Cost**
 - The extension is free. **You pay the API providers yourself.** Prices and usage shown in the extension are estimates, so go by your bill, and set a spending limit with each provider.
-- It assumes your Gemini key is on the free tier. **If your key is linked to a paid account, open 更多 Key 选项 and turn off "Gemini Key 是免费层"** (Gemini key is free tier). Otherwise it always uses that key first.
-- If you add several keys and one stops working, it switches to the next one, which may cost money there. Untick any you don't want under 高级.
+- It assumes your Gemini key is on the free tier. **If your key is linked to a paid account, open More key options and turn off "My Gemini key is on the free tier"**. Otherwise it always uses that key first.
+- If you add several keys and one stops working, it switches to the next one, which may cost money there. Untick any you don't want under Advanced.
 
 **Keys**
 - Keys are stored unencrypted in your browser on this computer. **Don't enter them on a shared computer.**
@@ -104,14 +83,14 @@ You can also connect a ChatGPT account that has Codex, through a separate open-s
 
 ## Questions
 
-<details><summary>I can't find 译 on a video</summary>
+<details><summary>I can't find Sub on a video</summary>
 
 Refresh the page, then move the mouse over the video. On X, YouTube and Bilibili it's in the player's control bar. On other sites it's in the video's top right corner. If it still isn't there, click the extension icon and start from the small window.
 </details>
 
 <details><summary>I clicked it and got no subtitles</summary>
 
-There's usually a message on the video. Most often the key is wrong, out of credit, or can't connect. Click 测试 (Test) next to the key in settings. Some sites don't allow access to the video's sound: click 改用整页声音 in the small window.
+There's usually a message on the video. Most often the key is wrong, out of credit, or can't connect. Click Test next to the key in settings. Some sites don't allow access to the video's sound: click "Use the whole tab's audio" in the small window.
 </details>
 
 <details><summary>Does it work on Windows, Edge or phones?</summary>
@@ -121,7 +100,7 @@ It installs on Windows, and nothing in it is Mac-only, but so far I've only full
 
 <details><summary>Has it been tested in English?</summary>
 
-Mostly it's been tested translating into Chinese. Translating posts, subtitles and drafts into English works in my checks. The English voice-over hasn't been tested yet.
+The English menus are checked automatically on every page. Translating posts, subtitles and drafts into English works in my checks, but most real-world use so far has been into Chinese. The English voice-over hasn't been tested yet.
 </details>
 
 <details><summary>Why does it need so many permissions?</summary>

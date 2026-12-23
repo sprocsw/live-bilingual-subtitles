@@ -1,0 +1,11 @@
+{
+  "name": {
+    "message": "Live Bilingual Subtitles"
+  },
+  "desc": {
+    "message": "Bilingual subtitles for any web video or live stream, plus one-click translate, explain, copy and download for X posts."
+  },
+  "cmd": {
+    "message": "Start/stop translating the whole tab’s audio"
+  }
+}

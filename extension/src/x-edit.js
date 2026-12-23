@@ -4,6 +4,7 @@
 // https://github.com/larashero3-dotcom/lieflat-less-ai-tone @ fe77df0
 // 改动：原 skill 面向长文，要先跑脚本出报告、等用户确认再改；帖子只有几句话，这里只留能直接执行的改写规则，
 // 去掉检测、报告、整篇结构和人审部分。skill 更新后要手动对一遍
+const T = (zh, en) => (globalThis.T ? globalThis.T(zh, en) : zh); // 界面语言（i18n.js）；单元测试里没有就用中文
 
 export const LESS_AI_TONE = `改的时候还要守住下面这些"去 AI 味"规则。草稿里有这些毛病就顺手改掉，你自己改写时更不能带进去：
 - 不用翻案腔："不是……而是……""与其说……不如说……""看似……实则……""你以为……其实……"。直接正面说判断。
@@ -117,7 +118,7 @@ export function cleanEdit(out, draft, other = false) {
   for (const [a, b] of [['“', '”'], ['"', '"'], ['「', '」']]) {
     if (t.startsWith(a) && t.endsWith(b) && t.length > 2 && !(d.startsWith(a) && d.endsWith(b)) && !t.slice(1, -1).includes(a)) t = t.slice(1, -1).trim();
   }
-  if (!t) throw new Error('返回是空的');
-  if (other ? xLen(t) > xLen(d) * 2.2 + 120 : t.length > d.length * 1.6 + 60) throw new Error('改出来比原文长太多，不像是在改，没有替换');
+  if (!t) throw new Error(T('返回是空的', 'The reply came back empty'));
+  if (other ? xLen(t) > xLen(d) * 2.2 + 120 : t.length > d.length * 1.6 + 60) throw new Error(T('改出来比原文长太多，不像是在改，没有替换', 'The result is much longer than your draft, so it probably isn’t an edit. Nothing was replaced'));
   return t;
 }

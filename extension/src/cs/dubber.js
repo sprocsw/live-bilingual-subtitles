@@ -17,7 +17,7 @@
     female: { child: ['Bella'], young: ['Cherry', 'Maia', 'Serena'], middle: ['Katerina', 'Sonrisa', 'Elias'], old: ['Elias', 'Sonrisa', 'Katerina'] },
   };
   const ageGroup = (age) => (!Number.isFinite(age) ? 'middle' : age < 14 ? 'child' : age < 30 ? 'young' : age < 55 ? 'middle' : 'old');
-  const GRP_NAME = { child: '小孩', young: '年轻', middle: '中年', old: '年长' };
+  const GRP_NAME = () => ({ child: T('小孩', 'child'), young: T('年轻', 'young'), middle: T('中年', 'middle-aged'), old: T('年长', 'older') });
   const byPitch = (f0) => (f0 >= 165 ? 'female' : 'male');
   const pcmBuf = (ctx, pcm, rate) => {
     const buf = ctx.createBuffer(1, Math.max(1, pcm.length), rate);
@@ -220,7 +220,7 @@
             if (mine && !this.seenP.has(r.p)) {
               this.seenP.add(r.p);
               const gz = r.pg === 'male' ? '男' : '女', grp = ageGroup(r.page);
-              news.push(`说话人 ${r.p}：${gz}声${r.page ? '、约 ' + r.page + ' 岁' : ''}，用${GRP_NAME[grp]}${gz}声配音`);
+              news.push(T(`说话人 ${r.p}：${gz}声${r.page ? '、约 ' + r.page + ' 岁' : ''}，用${GRP_NAME()[grp]}${gz}声配音`, `Speaker ${r.p}: ${r.pg}${r.page ? ', about ' + r.page : ''}; using a ${GRP_NAME()[grp]} ${r.pg} voice`));
             }
           } else {
             // 兜底：按这句的音高分男女；量不出就跟上一句
@@ -230,7 +230,7 @@
           prev = voice || prev;
           this.lab.set(c.id, voice ? { st: 'ok', voice } : { st: 'none' });
         });
-        if (news.length) this.s.ui.message(news.join('；'), 5000); // 一批里出现几个新的人，一起报
+        if (news.length) this.s.ui.message(news.join(T('；', '; ')), 5000); // 一批里出现几个新的人，一起报
         const got = res ? res.filter((r) => r && r.g).length : 0;
         this._d('lab', `#${this.nLab} ${batch.length}句 ${batch[0].s.toFixed(1)}-${batch[batch.length - 1].s.toFixed(1)}s 好了 ${((performance.now() - t0) / 1000).toFixed(1)}秒 Gemini判了${got}句`);
       } catch (e) {
@@ -285,7 +285,7 @@
         rec.st = 'fail';
         this._d('ttserr', `${c.s.toFixed(1)}s ${e.message || e}`);
         console.warn('[XLS] dub tts', e);
-        if (++this.fails >= 3) { this.fails = 0; this.s.ui.message('⚠ 配音合成失败：' + (e.message || String(e)).slice(0, 80), 6000); }
+        if (++this.fails >= 3) { this.fails = 0; this.s.ui.message(T('⚠ 配音合成失败：', '⚠ Dubbing failed: ') + (e.message || String(e)).slice(0, 80), 6000); }
       } finally {
         this.inflight--;
       }

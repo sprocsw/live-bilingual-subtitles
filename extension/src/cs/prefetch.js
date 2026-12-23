@@ -108,7 +108,7 @@
       const playing = !v.paused && !v.ended;
       if (playing && p - t < 0.3 && end - p > 0.5) {
         if (!this.uncoveredSince) this.uncoveredSince = now;
-        else if (now - this.uncoveredSince > C.STALL_SEC * 1000 && this.status === 'waiting') return this._give('unsupported', '拿不到这个视频后面的声音');
+        else if (now - this.uncoveredSince > C.STALL_SEC * 1000 && this.status === 'waiting') return this._give('unsupported', T('拿不到这个视频后面的声音', 'can’t get the audio further ahead in this video'));
       } else this.uncoveredSince = 0;
       if (this.busy || now < this.retryAt) return;
       if (end - p < 0.4) { this.status = 'done'; return; }
@@ -146,7 +146,7 @@
         if (gen !== this.gen) return;
         if (!r.ok) {
           if (r.why === 'nosrc' || r.why === 'timeout' || r.why === 'noparse' || r.why === 'bad') {
-            return this._give('unsupported', r.why === 'noparse' ? '认不出这个视频的音频格式' : /^blob:/.test(v.currentSrc) ? '刷新页面后才能提前翻译这个视频' : '这个视频不是分段缓冲的，不能提前翻译');
+            return this._give('unsupported', r.why === 'noparse' ? T('认不出这个视频的音频格式', 'unknown audio format') : /^blob:/.test(v.currentSrc) ? T('刷新页面后才能提前翻译这个视频', 'refresh the page to translate this video ahead of time') : T('这个视频不是分段缓冲的，不能提前翻译', 'this video isn’t buffered in pieces, so it can’t be translated ahead of time'));
           }
           return this._wait(600); // 还没缓冲到（刚拖动过）
         }
@@ -162,7 +162,7 @@
         const { pcm, t0 } = await decode(r);
         if (gen !== this.gen) return;
         const have = t0 + pcm.length / SR;
-        if (r.known && Math.abs(have - r.b) > 0.6) { this.bad = (this.bad || 0) + 1; if (this.bad >= 3) return this._give('unsupported', '缓冲的音频不连续'); return this._wait(1500); }
+        if (r.known && Math.abs(have - r.b) > 0.6) { this.bad = (this.bad || 0) + 1; if (this.bad >= 3) return this._give('unsupported', T('缓冲的音频不连续', 'the buffered audio has gaps')); return this._wait(1500); }
         const end = Math.min(limit, have);
         if (end - p < Math.min(1, gapEnd - p - 0.05)) return this._wait(700); // 没有新东西可做：不花钱
         const cut = atEnd && end >= gapEnd - 0.05 ? gapEnd : end - p < want ? end : quietest(pcm, t0, p + want, end);

@@ -35,12 +35,12 @@
       else {
         const v = this.video;
         const cap = v.captureStream || v.mozCaptureStream;
-        if (!cap) throw Object.assign(new Error('浏览器不支持 video.captureStream'), { direct: true });
+        if (!cap) throw Object.assign(new Error(T('浏览器不支持 video.captureStream', 'This browser does not support video.captureStream')), { direct: true });
         try {
           this.stream = cap.call(v);
         } catch (e) {
           // 视频来自别的域名又没开跨域许可（SecurityError），或有版权加密（NotSupportedError）：不让直接取
-          throw Object.assign(new Error('这个视频不让插件直接取声音'), { direct: true, cause: e });
+          throw Object.assign(new Error(T('这个视频不让插件直接取声音', 'This video doesn’t let the extension read its audio')), { direct: true, cause: e });
         }
       }
       const ctx = this.ctx = new AudioContext();
@@ -179,7 +179,7 @@
     }
     start() {
       return new Promise((resolve, reject) => {
-        const fail = () => { this.stop(); reject(Object.assign(new Error('还没开整页取声音'), { needTab: true })); };
+        const fail = () => { this.stop(); reject(Object.assign(new Error(T('还没开整页取声音', 'Whole-tab audio is not on yet')), { needTab: true })); };
         this.port = chrome.runtime.connect({ name: 'xls-tabaudio' });
         this.port.onDisconnect.addListener(() => { this.alive = false; if (this._pending) { this._pending = false; fail(); } });
         this._pending = true;

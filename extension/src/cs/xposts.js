@@ -36,8 +36,7 @@
   try { chrome.storage.onChanged.addListener((c) => { if (c.settings) load(); }); } catch (e) {}
 
   const cache = new Map(); // 帖子编号|目标语言 → { tr: Map(段落原文 → 译文), via, an: {text, via} }
-  const langNames = (() => { try { return new Intl.DisplayNames(['zh-Hans'], { type: 'language' }); } catch (e) { return null; } })();
-  const langLabel = (code) => { try { return langNames?.of(code) || code; } catch (e) { return code; } };
+  const langLabel = (code) => { try { return new Intl.DisplayNames([T('zh-Hans', 'en')], { type: 'language' }).of(code) || code; } catch (e) { return code; } };
   const targetName = () => (XLS.LANGS.find((l) => l.id === settings.targetLang) || XLS.LANGS[0]).name;
   const stop = (e) => { e.stopPropagation(); };
   const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -193,7 +192,7 @@
         miss.forEach((el, i) => c.tr.set(el.innerText, r.parts[i]));
         c.via = r.via;
       } catch (e) {
-        showNote(art, '翻译失败：' + e.message);
+        showNote(art, T('翻译失败：', 'Translation failed: ') + e.message);
         return;
       } finally { btn.classList.remove('busy'); }
     }
@@ -203,7 +202,7 @@
       const box = document.createElement('div');
       box.className = 'xls-tr';
       box.style.cssText = `color:${getComputedStyle(el).color};font:${getComputedStyle(el).font};white-space:pre-wrap;word-break:break-word;`;
-      box.innerHTML = `<div style="font-size:13px;color:rgb(113,118,123);margin-bottom:2px">译自 ${esc(langLabel(el.getAttribute('lang')))} · ${esc(c.via || '')} · <span class="xls-orig" style="color:rgb(29,155,240);cursor:pointer">显示原文</span></div>`;
+      box.innerHTML = T(`<div style="font-size:13px;color:rgb(113,118,123);margin-bottom:2px">译自 ${esc(langLabel(el.getAttribute('lang')))} · ${esc(c.via || '')} · <span class="xls-orig" style="color:rgb(29,155,240);cursor:pointer">显示原文</span></div>`, `<div style="font-size:13px;color:rgb(113,118,123);margin-bottom:2px">Translated from ${esc(langLabel(el.getAttribute('lang')))} · ${esc(c.via || '')} · <span class="xls-orig" style="color:rgb(29,155,240);cursor:pointer">Show original</span></div>`);
       const body = document.createElement('div');
       body.textContent = tr;
       box.appendChild(body);
@@ -248,7 +247,7 @@
   }
   // 正在生成的分析：帖子 → { port, box }；关掉分析框就断开，后台停止生成
   const running = new Map();
-  const headHtml = (via, more = '') => `<div style="display:flex;justify-content:space-between;font-size:13px;color:rgb(113,118,123);margin-bottom:6px"><span>帖子分析 · ${esc(via)}${more}</span><span class="xls-x" style="cursor:pointer">✕</span></div>`;
+  const headHtml = (via, more = '') => T(`<div style="display:flex;justify-content:space-between;font-size:13px;color:rgb(113,118,123);margin-bottom:6px"><span>帖子分析 · ${esc(via)}${more}</span><span class="xls-x" style="cursor:pointer">✕</span></div>`, `<div style="display:flex;justify-content:space-between;font-size:13px;color:rgb(113,118,123);margin-bottom:6px"><span>Post explained · ${esc(via)}${more}</span><span class="xls-x" style="cursor:pointer">✕</span></div>`);
   function stopRun(art) {
     const r = running.get(art);
     if (!r) return;
@@ -266,7 +265,7 @@
     // 边生成边显示：后台每出一段字就发过来，框里跟着长
     let port;
     try { port = chrome.runtime.connect({ name: 'xls-xanalyze' }); } catch (e) { return; }
-    const box = showBox(art, headHtml('分析中…'));
+    const box = showBox(art, headHtml(T('分析中…', 'Working on it…')));
     const run = { port, box };
     running.set(art, run);
     btn.classList.add('busy', 'on');
@@ -274,13 +273,13 @@
     const paint = () => {
       timer = 0;
       if (!box.isConnected) { if (running.get(art) === run) { stopRun(art); btn.classList.remove('on', 'busy'); } return; }
-      box.innerHTML = headHtml(via || '分析中…', ' · 生成中…') + (note ? `<div style="font-size:13px;color:rgb(113,118,123);margin-bottom:4px">${esc(note)}</div>` : '') + md(text);
+      box.innerHTML = headHtml(via || T('分析中…', 'Working on it…'), T(' · 生成中…', ' · writing…')) + (note ? `<div style="font-size:13px;color:rgb(113,118,123);margin-bottom:4px">${esc(note)}</div>` : '') + md(text);
     };
     const later = () => { if (!timer) timer = setTimeout(paint, 60); };
     const finish = () => { clearTimeout(timer); timer = 0; if (running.get(art) === run) running.delete(art); btn.classList.remove('busy'); try { port.disconnect(); } catch (e) {} };
     port.onMessage.addListener((m) => {
       if (running.get(art) !== run) return;
-      if (m.type === 'start') { via = m.via; text = ''; note = m.after ? `${m.after.replace(/（.*$/, '')}没成功，改用 ${m.via}` : ''; later(); }
+      if (m.type === 'start') { via = m.via; text = ''; note = m.after ? T(`${m.after.replace(/ ?[（(].*$/, '')}没成功，改用 ${m.via}`, `${m.after.replace(/ ?[（(].*$/, '')} didn’t work, using ${m.via}`) : ''; later(); }
       else if (m.type === 'delta') { text += m.text; later(); }
       else if (m.type === 'done') {
         finish();
@@ -289,13 +288,13 @@
       } else if (m.type === 'error') {
         finish();
         box.remove(); btn.classList.remove('on');
-        showNote(art, '分析失败：' + m.error);
+        showNote(art, T('分析失败：', 'Couldn’t explain this post: ') + m.error);
       }
     });
     port.onDisconnect.addListener(() => {
       if (running.get(art) !== run) return;
       finish(); box.remove(); btn.classList.remove('on');
-      if (XLS.alive()) showNote(art, '分析中断了，再点一次「析」试试');
+      if (XLS.alive()) showNote(art, T('分析中断了，再点一次「析」试试', 'Interrupted. Click “Explain” again'));
     });
     port.postMessage({ post: { ...readPost(art), parent: parentPost(art) }, id: postId(art), langName: targetName() });
   }
@@ -304,7 +303,10 @@
   const ICON = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const COPY = ICON('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>');
   const DONE = ICON('<path d="M5 13l4 4L19 7"/>');
-  const COPY_TIP = '复制这条帖子（作者、时间、链接、全文、引用、图片和视频地址）';
+  // 英文界面里「翻」「析」没有对应的单字，用图标
+  const TRANSLATE = ICON('<path d="M4 5h9"/><path d="M8.5 3v2"/><path d="M11.5 5c-.8 3.8-3.5 6.8-7 8.5"/><path d="M6 8.5c1 2 2.8 3.8 5 4.8"/><path d="M12.5 20.5l4-10 4 10"/><path d="M14 17h5"/>');
+  const EXPLAIN = ICON('<path d="M9.5 18h5"/><path d="M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/>');
+  const COPY_TIP = () => T('复制这条帖子（作者、时间、链接、全文、引用、图片和视频地址）', 'Copy this post (author, time, link, full text, quoted post, image and video links)');
   async function copyPost(art, btn) {
     if (btn.classList.contains('busy')) return;
     const id = postId(art);
@@ -314,32 +316,32 @@
     try {
       const got = XLS.bg('x.copy', { post: readPost(art), id, url: path ? 'https://x.com' + path : '' });
       // 先占住剪贴板再等全文：等完再写，浏览器可能已经不认这次点击了
-      const blob = got.then((r) => { if (!r) throw new Error('插件刚更新过，刷新页面再试'); return new Blob([r.text], { type: 'text/plain' }); });
+      const blob = got.then((r) => { if (!r) throw new Error(T('插件刚更新过，刷新页面再试', 'The extension was just updated. Refresh the page and try again')); return new Blob([r.text], { type: 'text/plain' }); });
       blob.catch(() => {});
       try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]); }
       catch (e) { await navigator.clipboard.writeText(await (await blob).text()); }
       const r = await got;
       btn.innerHTML = DONE; btn.classList.add('on');
-      btn.title = r.full ? '已复制' : '已复制页面上显示的内容（没取到全文）';
+      btn.title = r.full ? T('已复制', 'Copied') : T('已复制页面上显示的内容（没取到全文）', 'Copied what the page shows (couldn’t get the full text)');
       clearTimeout(btn.xlsTimer);
-      btn.xlsTimer = setTimeout(() => { btn.innerHTML = COPY; btn.classList.remove('on'); btn.title = COPY_TIP; }, 1800);
-      if (!r.full) showNote(art, '已复制，但没取到全文，只有页面上显示的内容');
+      btn.xlsTimer = setTimeout(() => { btn.innerHTML = COPY; btn.classList.remove('on'); btn.title = COPY_TIP(); }, 1800);
+      if (!r.full) showNote(art, T('已复制，但没取到全文，只有页面上显示的内容', 'Copied, but only what the page shows: the full text couldn’t be fetched'));
       else art.querySelector('.xls-note')?.remove();
-    } catch (e) { showNote(art, '复制失败：' + (e.message || e)); } finally { btn.classList.remove('busy'); }
+    } catch (e) { showNote(art, T('复制失败：', 'Copy failed: ') + (e.message || e)); } finally { btn.classList.remove('busy'); }
   }
 
   // ---------- 下载 ----------
   const hasMedia = (art) => !!art.querySelector('img[src^="https://pbs.twimg.com/media/"], img[src*="_video_thumb/"], video');
   const DL = ICON('<path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M4.5 20h15"/>');
-  const DL_TIP = '下载这条帖子里的图片和视频（原图、最高清）';
+  const DL_TIP = () => T('下载这条帖子里的图片和视频（原图、最高清）', 'Download the images and videos in this post (original images, best video quality)');
   // 下载过的帖子显示绿色对号（记在浏览器里，刷新、换标签页都还在）；再点还能再下
   let doneIds = {};
-  function showDl(art, btn) { setDl(btn, !!doneIds[postId(art)], DL_TIP); }
+  function showDl(art, btn) { setDl(btn, !!doneIds[postId(art)], DL_TIP()); }
   function setDl(btn, ok, tip) {
     if (btn.classList.contains('got') === ok && btn.firstChild) return;
     btn.classList.toggle('got', ok);
     btn.innerHTML = ok ? DONE : DL;
-    btn.title = ok ? '已经下载过，再点可以再下一次' : tip;
+    btn.title = ok ? T('已经下载过，再点可以再下一次', 'Already downloaded. Click to download again') : tip;
     btn.setAttribute('aria-label', btn.title);
   }
   const showAllDl = () => {
@@ -358,7 +360,7 @@
   async function writeTo(h, url) {
     try {
       const r = await fetch(url, { credentials: 'omit' });
-      if (!r.ok) throw new Error('服务器返回 ' + r.status);
+      if (!r.ok) throw new Error(T('服务器返回 ', 'the server returned ') + r.status);
       await r.body.pipeTo(await h.createWritable());
     } catch (e) { await h.remove?.().catch(() => {}); throw e; }
   }
@@ -372,7 +374,7 @@
     }
     await writeTo(await dir.getFileHandle(name, { create: true }), f.url);
   }
-  const GONE = '插件刚更新过，刷新页面再试';
+  const GONE = () => T('插件刚更新过，刷新页面再试', 'The extension was just updated. Refresh the page and try again');
   async function downloadPost(art, btn) {
     if (btn.classList.contains('busy')) return;
     const post = readPost(art), id = postId(art) || '', ask = settings.xDlAsk !== false;
@@ -389,43 +391,43 @@
           if (seen > 1) dir = await window.showDirectoryPicker({ id: 'xls-x-media', mode: 'readwrite', startIn: 'downloads' });
           else {
             const q = await XLS.bg('x.media', { post, id, quick: true });
-            if (!q) throw new Error(GONE);
+            if (!q) throw new Error(GONE());
             file = await window.showSaveFilePicker({ id: 'xls-x-media', startIn: 'downloads', suggestedName: q.files[0]?.name || q.base + '.mp4' });
           }
         } catch (e) {
           if (e.name === 'AbortError') return; // 自己点了取消
-          if (e.message === GONE) throw e;
+          if (e.message === GONE()) throw e;
           // 窗口弹不出来：照样下，存进「下载」文件夹
         }
-        if (file || dir) showNote(art, '正在下载…', true);
+        if (file || dir) showNote(art, T('正在下载…', 'Downloading…'), true);
       }
       let r;
-      try { r = await got; if (!r) throw new Error(GONE); } catch (e) { await file?.remove?.().catch(() => {}); throw e; }
-      const miss = r.missed ? `有 ${r.missed} 个视频没取到地址（私密账号、受限的帖子取不到，也可能是 FxTwitter 暂时没回应）` : '';
-      if (!r.files.length) { await file?.remove?.().catch(() => {}); throw new Error(miss || '没找到能下的图片或视频'); }
+      try { r = await got; if (!r) throw new Error(GONE()); } catch (e) { await file?.remove?.().catch(() => {}); throw e; }
+      const miss = r.missed ? T(`有 ${r.missed} 个视频没取到地址（私密账号、受限的帖子取不到，也可能是 FxTwitter 暂时没回应）`, `couldn’t get the address of ${r.missed} video${r.missed > 1 ? 's' : ''} (private or restricted posts don’t work, or FxTwitter isn’t responding right now)`) : '';
+      if (!r.files.length) { await file?.remove?.().catch(() => {}); throw new Error(miss || T('没找到能下的图片或视频', 'no image or video to download')); }
       let done = '', rest = r.files;
       if (file) {
         await writeTo(file, r.files[0].url);
-        done = `已存好「${file.name}」`;
+        done = T(`已存好「${file.name}」`, `Saved “${file.name}”`);
         rest = r.files.slice(1); // 页面上只看到一个，取回来却有好几个：其余的存进「下载」
       } else if (dir) {
         const bad = [];
         for (const [i, f] of r.files.entries()) {
-          showNote(art, `正在下载 ${i + 1}/${r.files.length}…`, true);
-          try { await saveInto(dir, f); } catch (e) { bad.push(`第 ${i + 1} 个（${e.message || e}）`); }
+          showNote(art, T(`正在下载 ${i + 1}/${r.files.length}…`, `Downloading ${i + 1}/${r.files.length}…`), true);
+          try { await saveInto(dir, f); } catch (e) { bad.push(T(`第 ${i + 1} 个（${e.message || e}）`, `no. ${i + 1} (${e.message || e})`)); }
         }
-        if (bad.length) throw new Error(`${r.files.length - bad.length} 个存好了，${bad.length} 个没下成：${bad.join('、')}${miss ? '；' + miss : ''}`);
-        done = `${r.files.length} 个文件已存到「${dir.name}」`;
+        if (bad.length) throw new Error(T(`${r.files.length - bad.length} 个存好了，${bad.length} 个没下成：${bad.join('、')}${miss ? '；' + miss : ''}`, `${r.files.length - bad.length} saved, ${bad.length} failed: ${bad.join(', ')}${miss ? '; ' + miss : ''}`));
+        done = T(`${r.files.length} 个文件已存到「${dir.name}」`, `${r.files.length} files saved to “${dir.name}”`);
         rest = [];
       }
       if (rest.length) {
         // 全部存完由后台打对号（有视频没取到的不打）
-        if (!(await XLS.bg('x.save', { files: rest, marks: miss ? [] : [id] }))) throw new Error(GONE);
-        done = [done, `${file ? '另外 ' : ''}${rest.length} 个文件正在存到「下载」文件夹`].filter(Boolean).join('；');
+        if (!(await XLS.bg('x.save', { files: rest, marks: miss ? [] : [id] }))) throw new Error(GONE());
+        done = [done, T(`${file ? '另外 ' : ''}${rest.length} 个文件正在存到「下载」文件夹`, `${rest.length} ${file ? 'more ' : ''}file${rest.length > 1 ? 's' : ''} being saved to your Downloads folder`)].filter(Boolean).join(T('；', '; '));
       } else if (!miss) await XLS.bg('x.done', { marks: [id] });
-      showNote(art, [done, miss].filter(Boolean).join('；'), !miss);
+      showNote(art, [done, miss].filter(Boolean).join(T('；', '; ')), !miss);
     } catch (e) {
-      showNote(art, '下载：' + (e.message || e));
+      showNote(art, T('下载：', 'Download: ') + (e.message || e));
     } finally { btn.classList.remove('busy'); }
   }
 
@@ -446,7 +448,7 @@
     font: 13px/1.45 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: #fff; background: rgb(55,60,66); pointer-events: none; }
   .tip[hidden] { display: none; }
   @keyframes blink { 50% { opacity: .35; } }`;
-  const VIEW_TIP = '下载正在看的这个（图片是原图，视频是最高清）';
+  const VIEW_TIP = () => T('下载正在看的这个（图片是原图，视频是最高清）', 'Download the one you’re viewing (original image, best video quality)');
   const mediaKey = (u) => (String(u || '').match(/\/(?:media|amplify_video|ext_tw_video|tweet_video)(?:_thumb)?\/([\w-]+)/) || [])[1] || '';
   function viewing(dlg) {
     const at = location.pathname.match(/\/([^/]+)\/status\/(\d+)\/(photo|video)\/(\d+)/);
@@ -481,7 +483,7 @@
     }
     if (bar.lastElementChild !== host) bar.append(host);
     host.hidden = !cur; host.style.display = cur ? '' : 'none';
-    if (cur) setDl(host.shadowRoot.querySelector('.dl'), !!(doneIds['m:' + cur.key] || doneIds[cur.id]), VIEW_TIP);
+    if (cur) setDl(host.shadowRoot.querySelector('.dl'), !!(doneIds['m:' + cur.key] || doneIds[cur.id]), VIEW_TIP());
   }
   async function downloadViewing(dlg, host) {
     const btn = host.shadowRoot.querySelector('.dl'), tip = host.shadowRoot.querySelector('.tip'), cur = viewing(dlg);
@@ -497,13 +499,13 @@
       const got = cur.video ? XLS.bg('x.media', { post, id: cur.id }) : null;
       got?.catch(() => {});
       const q = await XLS.bg('x.media', { post, id: cur.id, quick: true });
-      if (!q) throw new Error(GONE);
+      if (!q) throw new Error(GONE());
       const ext = cur.video ? '.mp4' : (q.files[0]?.name.match(/\.\w+$/) || ['.jpg'])[0];
       const name = q.base + (cur.n > 1 ? '_' + cur.n : '') + ext;
       if (settings.xDlAsk !== false) {
         try { file = await window.showSaveFilePicker({ id: 'xls-x-media', startIn: 'downloads', suggestedName: name }); }
         catch (e) { if (e.name === 'AbortError') return; } // 自己点了取消；窗口弹不出来就存进「下载」文件夹
-        if (file) say('正在下载…');
+        if (file) say(T('正在下载…', 'Downloading…'));
       }
       let f = q.files[0], marks = ['m:' + cur.key];
       if (cur.video) {
@@ -512,16 +514,16 @@
         // 这条帖子只有这一个，或别的都单独下过了：整条也算下载过
         if (f && r.files.every((x) => x === f || doneIds['m:' + x.key])) marks.push(cur.id);
       }
-      if (!f) { await file?.remove?.().catch(() => {}); throw new Error('这个视频没取到地址（私密账号、受限的帖子取不到，也可能是 FxTwitter 暂时没回应）'); }
+      if (!f) { await file?.remove?.().catch(() => {}); throw new Error(T('这个视频没取到地址（私密账号、受限的帖子取不到，也可能是 FxTwitter 暂时没回应）', 'couldn’t get the address of this video (private or restricted posts don’t work, or FxTwitter isn’t responding right now)')); }
       if (file) {
         await writeTo(file, f.url);
         await XLS.bg('x.done', { marks });
-        say(`已存好「${file.name}」`, 3000);
+        say(T(`已存好「${file.name}」`, `Saved “${file.name}”`), 3000);
       } else {
-        if (!(await XLS.bg('x.save', { files: [{ url: f.url, name }], marks }))) throw new Error(GONE);
-        say('正在存到「下载」文件夹', 3000);
+        if (!(await XLS.bg('x.save', { files: [{ url: f.url, name }], marks }))) throw new Error(GONE());
+        say(T('正在存到「下载」文件夹', 'Saving to your Downloads folder'), 3000);
       }
-    } catch (e) { say('下载：' + (e.message || e), 8000); } finally { btn.classList.remove('busy'); }
+    } catch (e) { say(T('下载：', 'Download: ') + (e.message || e), 8000); } finally { btn.classList.remove('busy'); }
   }
 
   // ---------- 按钮 ----------
@@ -551,7 +553,7 @@
       host = document.createElement('xls-xbtns');
       const sr = host.attachShadow({ mode: 'open' });
       host.dataset.gen = GEN;
-      sr.innerHTML = `<style>${CSS}</style><button class="tl" type="button" title="翻译这条帖子">翻</button><button class="cp" type="button" title="${COPY_TIP}" aria-label="复制这条帖子">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="分析这条帖子（背景、要点、立场、要注意的地方）">析</button>`;
+      sr.innerHTML = T(`<style>${CSS}</style><button class="tl" type="button" title="翻译这条帖子">翻</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="复制这条帖子">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="分析这条帖子（背景、要点、立场、要注意的地方）">析</button>`, `<style>${CSS}</style><button class="tl" type="button" title="Translate this post" aria-label="Translate this post">${TRANSLATE}</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="Copy this post">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="Explain this post (background, key points, stance, what to watch out for)" aria-label="Explain this post">${EXPLAIN}</button>`);
       const tl = sr.querySelector('.tl'), an = sr.querySelector('.an'), cp = sr.querySelector('.cp');
       // 只认真实的鼠标点击（要花钱）；不让点击穿透到帖子（会打开帖子页）
       tl.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) toggleTl(art, tl); });
@@ -662,42 +664,42 @@
     return { target: ctxPost(art), root, onStatus: onStatus && (!!root || first === art) };
   }
   // 「英」按钮：改顺后写成这种语言（设置里选，空就不显示）。按钮上的字、提示里的名字
-  const TO_LANGS = { en: ['英', '英文'], ja: ['日', '日文'], ko: ['韩', '韩文'], 'zh-Hans': ['中', '简体中文'], 'zh-Hant': ['繁', '繁体中文'],
-    es: ['西', '西班牙文'], fr: ['法', '法文'], de: ['德', '德文'], pt: ['葡', '葡萄牙文'], ru: ['俄', '俄文'] };
-  const editTo = () => { const v = settings.xEditTo ?? 'en'; return TO_LANGS[v] ? v : ''; };
+  const TO_LANGS = () => ({ en: [T('英', 'EN'), T('英文', 'English')], ja: [T('日', 'JA'), T('日文', 'Japanese')], ko: [T('韩', 'KO'), T('韩文', 'Korean')], 'zh-Hans': [T('中', 'ZH'), T('简体中文', 'Simplified Chinese')], 'zh-Hant': [T('繁', 'ZH-T'), T('繁体中文', 'Traditional Chinese')],
+    es: [T('西', 'ES'), T('西班牙文', 'Spanish')], fr: [T('法', 'FR'), T('法文', 'French')], de: [T('德', 'DE'), T('德文', 'German')], pt: [T('葡', 'PT'), T('葡萄牙文', 'Portuguese')], ru: [T('俄', 'RU'), T('俄文', 'Russian')] });
+  const editTo = () => { const v = settings.xEditTo ?? 'en'; return TO_LANGS()[v] ? v : ''; };
   async function runEdit(form, host, to = '') {
     const sr = host.shadowRoot, btn = sr.querySelector(to ? '.tr' : '.ed'), tip = sr.querySelector('.tip');
-    const label = to ? `「${TO_LANGS[to][0]}」` : '「改」';
+    const label = to ? T(`「${TO_LANGS()[to][0]}」`, `“${TO_LANGS()[to][0]}”`) : T('「改」', '“Fix”');
     const say = (msg) => { tip.textContent = msg; tip.hidden = !msg; clearTimeout(host.xlsTip); if (msg) host.xlsTip = setTimeout(() => { tip.hidden = true; }, 6000); };
     if (sr.querySelector('.busy')) return; // 「改」「英」同时只跑一个
     const t = boxOf(form);
     if (!t) return;
     const from = t.value;
-    if (!from.trim()) { say(`先写点东西，再点${label}`); return; }
+    if (!from.trim()) { say(T(`先写点东西，再点${label}`, `Write something first, then click ${label}`)); return; }
     say('');
     btn.classList.add('busy');
     try {
       const r = await XLS.bg('x.edit', { text: from, context: replyContext(form, t), to });
       if (!r) return;
       if (!t.isConnected) return; // 已经发出去或关掉了
-      if (t.value !== from) { say(`改的时候你又动了字，没有替换。再点一次${label}`); return; }
+      if (t.value !== from) { say(T(`改的时候你又动了字，没有替换。再点一次${label}`, `You changed the text while it was working, so nothing was replaced. Click ${label} again`)); return; }
       // 长度按 X 的算法（汉字算 2、英文字母算 1）；超过 280 时间线上会折叠
-      const size = !r.max ? '' : r.len > r.max ? `长度 ${r.len}，还超 ${r.len - r.max}，时间线上会被折叠。再点一次${label}，或自己删一点`
-        : r.was > r.max ? `原来 ${r.was}，压到了 ${r.len}（上限 ${r.max}）` : `长度 ${r.len}，上限 ${r.max}`;
-      if (r.text === from.trim()) { say([to ? `已经是通顺的${TO_LANGS[to][1]}，没有要改的` : '已经很顺了，没有要改的', size].filter(Boolean).join('。')); return; }
-      if (!putText(t, r.text)) { say('没能写进输入框，再试一次'); return; }
+      const size = !r.max ? '' : r.len > r.max ? T(`长度 ${r.len}，还超 ${r.len - r.max}，时间线上会被折叠。再点一次${label}，或自己删一点`, `Length ${r.len}, ${r.len - r.max} over the limit, so the timeline will cut it off. Click ${label} again or trim it yourself`)
+        : r.was > r.max ? T(`原来 ${r.was}，压到了 ${r.len}（上限 ${r.max}）`, `Shortened from ${r.was} to ${r.len} (limit ${r.max})`) : T(`长度 ${r.len}，上限 ${r.max}`, `Length ${r.len}, limit ${r.max}`);
+      if (r.text === from.trim()) { say([to ? T(`已经是通顺的${TO_LANGS()[to][1]}，没有要改的`, `This already reads well in ${TO_LANGS()[to][1]}, nothing to change`) : T('已经很顺了，没有要改的', 'This already reads well, nothing to change'), size].filter(Boolean).join(T('。', '. '))); return; }
+      if (!putText(t, r.text)) { say(T('没能写进输入框，再试一次', 'Couldn’t write to the text box, try again')); return; }
       // 连着点「改」再点「英」：「原」换回最早那版
       const prev = edits.get(t);
       edits.set(t, { from: prev && prev.to === from ? prev.from : from, to: r.text });
       syncOg(form);
-      say([r.switched && '首选的线路没成功，这次用的是 ' + r.via, size, r.ref].filter(Boolean).join('。'));
-    } catch (e) { say('没改成：' + (e.message || e)); } finally { btn.classList.remove('busy'); }
+      say([r.switched && T('首选的线路没成功，这次用的是 ', 'Your first choice didn’t work, so this came from ') + r.via, size, r.ref].filter(Boolean).join(T('。', '. ')));
+    } catch (e) { say(T('没改成：', 'Couldn’t do it: ') + (e.message || e)); } finally { btn.classList.remove('busy'); }
   }
   // 「英」跟着设置变：换语言就换字，选「不显示」就藏起来
   function syncTo(host) {
     const b = host.shadowRoot.querySelector('.tr'), to = editTo();
     b.hidden = !to;
-    if (to && b.dataset.to !== to) { b.dataset.to = to; b.textContent = TO_LANGS[to][0]; b.title = `改顺后写成地道的${TO_LANGS[to][1]}，换进框里，不会发出去`; }
+    if (to && b.dataset.to !== to) { b.dataset.to = to; b.textContent = TO_LANGS()[to][0]; b.title = T(`改顺后写成地道的${TO_LANGS()[to][1]}，换进框里，不会发出去`, `Rewrite this in natural ${TO_LANGS()[to][1]} and put it in the box. Nothing gets posted`); }
   }
   function decorateComposers() {
     const on = settings.xEditTool !== false;
@@ -712,7 +714,7 @@
         host = document.createElement('xls-xedit');
         host.dataset.gen = GEN;
         const sr = host.attachShadow({ mode: 'open' });
-        sr.innerHTML = `<style>${ECSS}</style><button class="og" type="button" title="换回改之前的原文" hidden>原</button><button class="ed" type="button" title="把这段话改顺：改错别字、去口头禅，不会发出去">改</button><button class="tr" type="button" hidden></button><div class="tip" role="status" hidden></div>`;
+        sr.innerHTML = T(`<style>${ECSS}</style><button class="og" type="button" title="换回改之前的原文" hidden>原</button><button class="ed" type="button" title="把这段话改顺：改错别字、去口头禅，不会发出去">改</button><button class="tr" type="button" hidden></button><div class="tip" role="status" hidden></div>`, `<style>${ECSS}</style><button class="og" type="button" title="Go back to your original text" hidden>Undo</button><button class="ed" type="button" title="Clean this up: fix typos and drop filler words. Nothing gets posted">Fix</button><button class="tr" type="button" hidden></button><div class="tip" role="status" hidden></div>`);
         const h = host;
         sr.querySelector('.ed').addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) runEdit(form, h); });
         sr.querySelector('.tr').addEventListener('click', (e) => { e.preventDefault(); stop(e); const to = editTo(); if (e.isTrusted && to) runEdit(form, h, to); });
@@ -725,6 +727,9 @@
       if (host.nextElementSibling !== ref) ref.before(host); // X 打字后会在「回复」前面插字数圈和「+」：挪回紧挨「回复」
     }
   }
+
+  // 换了界面语言：拆掉自己的按钮重画
+  XLSI18N.onChange(() => { for (const h of document.querySelectorAll('xls-xbtns, xls-xedit, xls-xview')) if (h.dataset.gen === GEN) h.remove(); if (XLS.alive()) scan(); });
 
   let pending = false;
   const scan = () => {

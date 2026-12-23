@@ -25,7 +25,7 @@ function paintSettings(s) {
   $('#xEditTool').checked = s.xEditTool !== false;
   const n = ['gemini', 'openai', 'claude', 'qwen', 'compat', 'cpa'].filter((id) => R.xKey(s, id)).length;
   $('#state').className = 'state ' + (n ? 'ok' : 'no');
-  $('#state').textContent = n ? `填了 ${n} 家 Key` : '还没填 Key';
+  $('#state').textContent = n ? T(`填了 ${n} 家 Key`, `${n} provider${n === 1 ? '' : 's'} set up`) : T('还没填 Key', 'No key yet');
   $('#setup').hidden = !!n; $('#page').hidden = !n;
   // 只填了 Claude、DeepSeek 这类：能翻文字，听不了声音
   state.canHear = !!(s.keys.gemini || s.keys.geminiPaid || s.keys.openai || s.keys.qwen);
@@ -35,24 +35,24 @@ async function paintPage(over) {
   const r = state, run = $('#run'), t = $('#pageTitle'), d = $('#pageDesc');
   run.classList.toggle('stop', !!r.active);
   run.disabled = !(r.active || r.video);
-  run.textContent = r.active ? '停止翻译' : '翻译这个视频';
+  run.textContent = r.active ? T('停止翻译', 'Stop translating') : T('翻译这个视频', 'Translate this video');
   $('#tabAudio').hidden = !(r.video && !r.active && state.canHear);
-  if (r.active) { t.textContent = '正在翻译'; d.textContent = '字幕显示在视频上。'; }
-  else if (r.video) { t.textContent = '找到视频了'; d.textContent = state.canHear ? '也可以直接点视频上的「译」。' : '现在只能翻自带字幕的视频；没字幕的要听声音，得有 Gemini、千问或 OpenAI 的 Key。'; }
-  else if (r.ready) { t.textContent = '这个页面没有视频'; d.textContent = '打开 X、YouTube、B 站或别的网站的视频再点我。'; }
-  else { t.textContent = '这个页面用不了'; d.textContent = '浏览器自带的页面翻不了。要是普通网页，刷新一下就好。'; }
+  if (r.active) { t.textContent = T('正在翻译', 'Translating'); d.textContent = T('字幕显示在视频上。', 'Subtitles are showing on the video.'); }
+  else if (r.video) { t.textContent = T('找到视频了', 'Video found'); d.textContent = state.canHear ? T('也可以直接点视频上的「译」。', 'You can also click “Sub” on the video itself.') : T('现在只能翻自带字幕的视频；没字幕的要听声音，得有 Gemini、千问或 OpenAI 的 Key。', 'Right now only videos with their own subtitles can be translated. Listening to the audio needs a Gemini, Qwen or OpenAI key.'); }
+  else if (r.ready) { t.textContent = T('这个页面没有视频', 'No video on this page'); d.textContent = T('打开 X、YouTube、B 站或别的网站的视频再点我。', 'Open a video on X, YouTube, Bilibili or any other site, then click me again.'); }
+  else { t.textContent = T('这个页面用不了', 'Can’t be used on this page'); d.textContent = T('浏览器自带的页面翻不了。要是普通网页，刷新一下就好。', 'Built-in browser pages can’t be translated. If this is a normal web page, refresh it.'); }
 }
 
 $('#run').addEventListener('click', async () => {
   $('#run').disabled = true;
   const r = await XLS.bg('page.toggle', { tabId }).catch((e) => ({ err: e.message }));
-  if (r.err) { $('#pageDesc').textContent = '没成功：' + r.err; $('#run').disabled = false; return; }
+  if (r.err) { $('#pageDesc').textContent = T('没成功：', 'That didn’t work: ') + r.err; $('#run').disabled = false; return; }
   if (r.on && !testTab) return window.close(); // 开始了：收起小窗，让出视频
   paintPage(r.on === false ? { active: false } : null);
 });
 $('#tabAudio').addEventListener('click', async () => {
   const r = await XLS.bg('page.tabAudio', { tabId }).catch((e) => ({ err: e.message }));
-  if (r.err) { $('#pageDesc').textContent = '没成功：' + r.err; return; }
+  if (r.err) { $('#pageDesc').textContent = T('没成功：', 'That didn’t work: ') + r.err; return; }
   if (!testTab) window.close(); else paintPage();
 });
 $('#targetLang').addEventListener('change', (e) => save({ targetLang: e.target.value }));

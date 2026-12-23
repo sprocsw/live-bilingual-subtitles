@@ -1,3 +1,4 @@
+import './i18n.js'; // 设置 globalThis.T、globalThis.XLSI18N（界面语言）
 import './route-core.js'; // 设置 globalThis.XLSRoute
 import { toSentences, secOf } from './la-core.js';
 import { copyText } from './x-copy.js';
@@ -27,7 +28,7 @@ async function tx(mode, fn) {
     Promise.resolve(fn(store, (r) => { result = r; })).catch(reject);
     t.oncomplete = () => resolve(result);
     t.onerror = () => reject(t.error);
-    t.onabort = () => reject(t.error || new Error('IndexedDB 事务中止'));
+    t.onabort = () => reject(t.error || new Error(T('IndexedDB 事务中止', 'IndexedDB transaction aborted')));
   });
 }
 const reqP = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -79,10 +80,10 @@ async function arm(tabId, provider, url, dev) {
   const { settings } = await chrome.storage.local.get('settings');
   provider = { 'qwen-asr': 'qwen', 'openai-asr': 'openai' }[provider] || provider; // 实时听写和同传用同一家的同一把 Key
   const key = settings?.keys?.[provider];
-  if (!key) throw new Error('没有填 ' + provider + ' 的 API Key');
+  if (!key) throw new Error(T('没有填 ', 'No API key for ') + provider + T(' 的 API Key', ''));
   const u = new URL(url);
   const devOk = !!settings?.devEndpoints?.[provider] && u.hostname === 'localhost';
-  if (!devOk && (u.protocol !== 'wss:' || !ALLOWED_HOSTS[provider]?.(u.hostname))) throw new Error('不允许的服务地址：' + u.host);
+  if (!devOk && (u.protocol !== 'wss:' || !ALLOWED_HOSTS[provider]?.(u.hostname))) throw new Error(T('不允许的服务地址：', 'Address not allowed: ') + u.host);
   const id = ruleSeq++;
   await chrome.declarativeNetRequest.updateSessionRules({
     addRules: [{
@@ -105,14 +106,17 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // 设置升级（插件重载/更新时跑一次）：v2 = 文字翻译改成接力；实时同传恢复"省钱自动换"（12-07 测千问时临时关过）
 async function migrateSettings() {
   const { settings, settingsRev = 0 } = await chrome.storage.local.get(['settings', 'settingsRev']);
-  if (!settings || settingsRev >= 4) return;
+  if (!settings || settingsRev >= 5) return;
   if (settingsRev < 3) toTiers(settings, settingsRev);
+  // rev 5（12-24）：没存过「翻译成」的老用户，之前一直是简体中文，写死成简体中文；新装的才跟着浏览器语言
+  if (!settings.targetLang) settings.targetLang = 'zh-Hans';
+  if (settingsRev === 4) return void await chrome.storage.local.set({ settings, settingsRev: 5 });
   // rev 4（12-23）：去掉 22codex，把它的 Key、模型、固定选择都清掉
   if (settings.keys) delete settings.keys.relay22;
   delete settings.tlRelayModel;
   const tx4 = settings.tiers?.text;
   if (tx4) { tx4.off = (tx4.off || []).filter((x) => x !== 'relay22'); if (tx4.pick === 'relay22') Object.assign(tx4, { mode: 'auto', pick: '' }); }
-  await chrome.storage.local.set({ settings, settingsRev: 4 });
+  await chrome.storage.local.set({ settings, settingsRev: 5 });
 }
 function toTiers(settings, settingsRev) {
   if (settingsRev < 2) {
@@ -159,7 +163,7 @@ async function importLocalKeys() {
   if (typeof file.geminiFreeTier === 'boolean' && !settings.keys?.gemini && keys.gemini) settings.geminiFreeTier = file.geminiFreeTier;
   if (file.qwen?.region && !settings.keys?.qwen && keys.qwen) settings.qwen = { region: file.qwen.region, workspaceId: file.qwen.workspaceId || '' };
   settings.keys = keys;
-  await chrome.storage.local.set(old ? { settings } : { settings, settingsRev: 4 });
+  await chrome.storage.local.set(old ? { settings } : { settings, settingsRev: 5 });
   return n;
 }
 self.importLocalKeys = importLocalKeys; // 测试用
@@ -178,8 +182,8 @@ async function reinjectX() {
   for (const t of tabs) {
     const target = { tabId: t.id };
     try {
-      await chrome.scripting.executeScript({ target, func: () => { globalThis.XLS = undefined; } }); // 用新的命名空间，不沿用旧脚本的
-      await chrome.scripting.executeScript({ target, files: ['src/route-core.js', 'src/cs/common.js', 'src/cs/xposts.js'] });
+      await chrome.scripting.executeScript({ target, func: () => { globalThis.XLS = globalThis.XLSI18N = undefined; } }); // 用新的命名空间，不沿用旧脚本的
+      await chrome.scripting.executeScript({ target, files: ['src/i18n.js', 'src/route-core.js', 'src/cs/common.js', 'src/cs/xposts.js'] });
     } catch (e) {}
   }
 }
@@ -245,7 +249,7 @@ async function geminiKey(use) {
     const list = RT.list('replay', settings, await healthGet());
     keys = list.map((r) => r.key); ids = list.map((r) => r.id);
   }
-  if (!keys.length) throw new Error(use === 'tl' ? '文字翻译要用 Gemini API Key（设置页）' : '回放提前听写要用 Gemini Key（设置页）');
+  if (!keys.length) throw new Error(use === 'tl' ? T('文字翻译要用 Gemini API Key（设置页）', 'Text translation needs a Gemini API key (add it in settings)') : T('回放提前听写要用 Gemini Key（设置页）', 'Transcribing recorded videos ahead needs a Gemini API key (add it in settings)'));
   // 测试用的仿真地址只允许本机（不然 Key 可能被发到别的地方）
   const dev = settings?.devEndpoints?.gapi;
   const devOk = dev && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(dev);
@@ -276,7 +280,7 @@ async function gpostOnce(path, body, { key, base, timeout = 90000 }) {
     r = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key }, body: JSON.stringify(body), signal: ac.signal });
     txt = await r.text();
   } catch (e) {
-    throw new Error(e.name === 'AbortError' ? `请求超时（${Math.round(timeout / 1000)} 秒）` : '网络错误：' + e.message);
+    throw new Error(e.name === 'AbortError' ? T(`请求超时（${Math.round(timeout / 1000)} 秒）`, `Request timed out (${Math.round(timeout / 1000)} s)`) : T('网络错误：', 'Network error: ') + e.message);
   } finally { clearTimeout(timer); }
   let d = null;
   try { d = JSON.parse(txt); } catch (e) {}
@@ -308,12 +312,12 @@ async function laProcess({ wav, langName, context = [], keepFrom = 0 }) {
     d = await req('gemini-3.5-transcribe');
   }
   if (g.id) markGood('replay', g.id).catch(() => {});
-  if (d.status && d.status !== 'completed') throw new Error('转写没有完成：' + d.status);
+  if (d.status && d.status !== 'completed') throw new Error(T('转写没有完成：', 'Transcription did not finish: ') + d.status);
   const parts = (d.steps || []).flatMap((x) => x.content || []).filter((c) => c.type === 'text');
   // 有好几块文字时拼起来（注解的位置是按各自的文字算的，按文字找，不依赖位置）
   const text = parts.map((c) => c.text || '').join(' ');
   const ann = parts.flatMap((c) => c.annotations || []).filter((a) => !a.type || a.type === 'word_info');
-  if (text.trim() && !ann.length) throw new Error('转写结果没有时间戳');
+  if (text.trim() && !ann.length) throw new Error(T('转写结果没有时间戳', 'The transcript has no timestamps'));
   // 和上一段重叠部分（keepFrom 之前）的词只用来对齐说话人，不再出字幕
   const ovl = ann.filter((a) => secOf(a.start_offset) < keepFrom - 0.05).map((a) => ({ s: secOf(a.start_offset), e: secOf(a.end_offset), spk: a.speaker || '' }));
   const sents = toSentences(text, ann, keepFrom - 0.05);
@@ -336,8 +340,8 @@ function tlPrompt(sents, langName, context) {
 function compatCfg(settings) {
   const c = settings?.tlCompat || {};
   const base = String(c.base || '').trim().replace(/\/+$/, '');
-  if (!base || !c.key || !c.model) throw new Error('「其他模型」的地址、Key、模型没填全（设置页「API Key」）');
-  if (!/^https:\/\//.test(base) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(base)) throw new Error('「其他模型」的地址要用 https://');
+  if (!base || !c.key || !c.model) throw new Error(T('「其他模型」的地址、Key、模型没填全（设置页「API Key」）', 'The address, key or model of “Other model” is missing (settings, “API keys”)'));
+  if (!/^https:\/\//.test(base) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(base)) throw new Error(T('「其他模型」的地址要用 https://', 'The address of “Other model” must start with https://'));
   return { base, key: c.key, model: c.model, extra: RT.compatExtra(base), loose: true }; // loose：参数不认（400）就只留模型和正文再试
 }
 async function compatPost(cfg, body) {
@@ -348,13 +352,13 @@ async function compatPost(cfg, body) {
     r = await fetch(cfg.base + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key }, body: JSON.stringify(body), signal: ac.signal });
     txt = await r.text();
   } catch (e) {
-    throw new Error(e.name === 'AbortError' ? '翻译接口超时（90 秒）' : '翻译接口网络错误：' + e.message);
+    throw new Error(e.name === 'AbortError' ? T('翻译接口超时（90 秒）', 'Translation API timed out (90 s)') : T('翻译接口网络错误：', 'Translation API network error: ') + e.message);
   } finally { clearTimeout(timer); }
   let d = null;
   try { d = JSON.parse(txt); } catch (e) {}
   if (!r.ok || (d && d.error)) {
-    const msg = (d && d.error && [d.error.code, d.error.message].filter((x) => x && typeof x === 'string').join('：')) || txt.slice(0, 200) || ('HTTP ' + r.status); // 带上代码：千问欠费只有 code 是 Arrearage
-    const err = new Error('翻译接口：' + msg);
+    const msg = (d && d.error && [d.error.code, d.error.message].filter((x) => x && typeof x === 'string').join(T('：', ': '))) || txt.slice(0, 200) || ('HTTP ' + r.status); // 带上代码：千问欠费只有 code 是 Arrearage
+    const err = new Error(T('翻译接口：', 'Translation API: ') + msg);
     err.status = r.status;
     throw err;
   }
@@ -379,7 +383,9 @@ function pickArray(text) {
 const qwenTextBase = (settings) => devUrl(settings, 'qwenText') || (settings.qwen?.region === 'ap-southeast-1' ? 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' : 'https://dashscope.aliyuncs.com/compatible-mode/v1');
 const CLAUDE_API = 'https://api.anthropic.com/v1/messages';
 const OPENAI_API = 'https://api.openai.com/v1';
-const TL_NAMES = { 'gemini-free': 'Gemini 免费层', openai: 'OpenAI（gpt-6-luna）', 'openai-paid': 'OpenAI', 'gemini-credit': 'Gemini 付费 Key', claude: 'Claude（Sonnet）', qwen: '千问（qwen3.8-flash）', compat: '其他模型', 'gemini-over': 'Gemini 付费 Key' };
+let TL_NAMES = {};
+const tlNames = () => { TL_NAMES = { 'gemini-free': T('Gemini 免费层', 'Gemini free tier'), openai: T('OpenAI（gpt-6-luna）', 'OpenAI (gpt-6-luna)'), 'openai-paid': 'OpenAI', 'gemini-credit': T('Gemini 付费 Key', 'Gemini paid key'), claude: T('Claude（Sonnet）', 'Claude (Sonnet)'), qwen: T('千问（qwen3.8-flash）', 'Qwen (qwen3.8-flash)'), compat: T('其他模型', 'Other model'), 'gemini-over': T('Gemini 付费 Key', 'Gemini paid key') }; };
+tlNames(); XLSI18N.onChange(tlNames);
 const TL_COOL_RE = /quota|RESOURCE_EXHAUSTED|rate.?limit|too many requests|exceeded|insufficient|credit balance|billing|余额|额度|欠费|Arrearage/i;
 const devUrl = (settings, name) => { const d = settings?.devEndpoints?.[name]; return d && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(d) ? d.replace(/\/+$/, '') : null; };
 // 本月 Gemini 付费 Key 估计花了多少美元：实时同传按每分钟 $0.037，文字翻译按每百万 token $0.5（偏高估，宁可早点换）
@@ -420,9 +426,9 @@ async function tlRoutes(settings) {
   let out = list;
   if (cfg.mode === 'fixed' && cfg.pick) {
     out = list.filter((r) => r.cid === cfg.pick);
-    if (!out.length) throw new Error(`文字翻译固定用「${RT.cand('text', cfg.pick)?.name || cfg.pick}」，但它的 Key 没填（设置页）`);
+    if (!out.length) throw new Error(T(`文字翻译固定用「${RT.cand('text', cfg.pick)?.name || cfg.pick}」，但它的 Key 没填（设置页）`, `Text translation is set to always use “${RT.cand('text', cfg.pick)?.name || cfg.pick}”, but its key is missing (add it in settings)`));
   } else out = list.filter((r) => !(cfg.off || []).includes(r.cid));
-  if (!out.length) throw new Error('文字翻译还没有能用的 Key（设置页「API Key」里随便填一家就行）');
+  if (!out.length) throw new Error(T('文字翻译还没有能用的 Key（设置页「API Key」里随便填一家就行）', 'No key for text translation yet (add any one provider under “API keys” in settings)'));
   out.forEach((r) => {
     r.name = TL_NAMES[r.id];
     const c = RT.cand('text', r.cid);
@@ -453,16 +459,16 @@ async function claudePost(r, prompt, n) {
     });
     txt = await res.text();
   } catch (e) {
-    throw new Error(e.name === 'AbortError' ? 'Claude 超时（60 秒）' : 'Claude 网络错误：' + e.message);
+    throw new Error(e.name === 'AbortError' ? T('Claude 超时（60 秒）', 'Claude timed out (60 s)') : T('Claude 网络错误：', 'Claude network error: ') + e.message);
   } finally { clearTimeout(timer); }
   let d = null;
   try { d = JSON.parse(txt); } catch (e) {}
   if (!res.ok || d?.type === 'error') {
-    const err = new Error('Claude：' + ((d?.error && (d.error.message || d.error.type)) || txt.slice(0, 200) || 'HTTP ' + res.status));
+    const err = new Error(T('Claude：', 'Claude: ') + ((d?.error && (d.error.message || d.error.type)) || txt.slice(0, 200) || 'HTTP ' + res.status));
     err.status = res.status;
     throw err;
   }
-  if (d?.stop_reason === 'refusal') throw new Error('Claude 拒绝翻译这段');
+  if (d?.stop_reason === 'refusal') throw new Error(T('Claude 拒绝翻译这段', 'Claude declined to translate this part'));
   const text = (d?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
   return { arr: pickArray(text), tok: (d?.usage?.input_tokens || 0) + (d?.usage?.output_tokens || 0) };
 }
@@ -507,7 +513,7 @@ async function translateWith(r, sents, prompt) {
     const tr2 = r2 ? r2.arr : [];
     if (r2) tok += r2.tok;
     if (ok(tr2) && (!dup(tr2) || !ok(tr))) tr = tr2;
-    else if (tr.length !== sents.length) throw new Error('翻译结果句数对不上');
+    else if (tr.length !== sents.length) throw new Error(T('翻译结果句数对不上', 'The translation has the wrong number of sentences'));
   }
   return { tr: tr.map((x) => (typeof x === 'string' ? x : '')), tok };
 }
@@ -519,7 +525,7 @@ async function translateSents(sents, langName, context, settings) {
     try {
       const out = await translateWith(r, sents, prompt);
       if (r.cid) { addUsage('tl:' + r.id, out.tok).catch(() => {}); if (r.coolUntil) markGood('text', r.cid).catch(() => {}); }
-      return { ...out, via: TL_NAMES[r.id] || '', cid: r.cid || '', switched: fails.length > 0, why: fails.map((f) => f.name).join('、') };
+      return { ...out, via: TL_NAMES[r.id] || '', cid: r.cid || '', switched: fails.length > 0, why: fails.map((f) => f.name).join(T('、', ', ')) };
     } catch (e) {
       if (routes.length === 1) throw e;
       console.warn('tl route failed', r.id, e.message);
@@ -528,7 +534,7 @@ async function translateSents(sents, langName, context, settings) {
       fails.push({ name: TL_NAMES[r.id], msg: e.message });
     }
   }
-  throw new Error('文字翻译各家都失败了：' + fails.map((f) => `${f.name}（${f.msg.slice(0, 60)}）`).join('；'));
+  throw new Error(T('文字翻译各家都失败了：', 'Text translation failed with every provider: ') + fails.map((f) => T(`${f.name}（${f.msg.slice(0, 60)}）`, `${f.name} (${f.msg.slice(0, 60)})`)).join(T('；', '; ')));
 }
 
 // ---------------- 四档模型：设置页、视频上的小菜单用的状态 ----------------
@@ -566,9 +572,9 @@ async function probeOne(cred, key, settings) {
       const r = await fetch(url, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined, signal: ac.signal });
       const txt = await r.text();
       if (r.ok) return null;
-      let m = txt; try { const j = JSON.parse(txt); const e = Array.isArray(j) ? j[0]?.error : j.error; m = (e && [e.code, e.status, e.message].filter((x) => x && typeof x === 'string').join('：')) || j.message || txt; } catch {}
+      let m = txt; try { const j = JSON.parse(txt); const e = Array.isArray(j) ? j[0]?.error : j.error; m = (e && [e.code, e.status, e.message].filter((x) => x && typeof x === 'string').join(T('：', ': '))) || j.message || txt; } catch {}
       return { status: r.status, msg: String(m).slice(0, 200) };
-    } catch (e) { return { status: 0, msg: '网络错误：' + (e.name === 'AbortError' ? '超时' : e.message) }; } finally { clearTimeout(t); }
+    } catch (e) { return { status: 0, msg: T('网络错误：', 'Network error: ') + (e.name === 'AbortError' ? T('超时', 'timed out') : e.message) }; } finally { clearTimeout(t); }
   };
   if (cred.startsWith('gemini')) {
     const base = devUrl(settings, 'gapi') ? settings.devEndpoints.gapi : GAPI;
@@ -673,7 +679,9 @@ async function hardSubs({ images, langName }) {
 // ---------------- 消息 ----------------
 // ---------------- X 帖子：「翻」即时翻译、「析」帖子分析 ----------------
 // 用哪家、哪个模型、多强的推理在设置页选（route-core.js X_LINES / X_FEATS）；选的那家没 Key 或出错就换别家
-const X_NAMES = Object.fromEntries(XLSRoute.X_LINES.map((l) => [l.id, l.name]));
+let X_NAMES = {};
+const xNames = () => { X_NAMES = Object.fromEntries(XLSRoute.X_LINES.map((l) => [l.id, l.name])); };
+xNames(); XLSI18N.onChange(xNames);
 const X_SETS = { tl: 'xTranslate', an: 'xAnalyze', ed: 'xEdit' }; // 翻、析、改 → 设置项的前缀
 // 设置里选的那家排第一，别的有 Key 的当备用；额度用完的（记 30 分钟）排到最后
 async function xRoutes(settings, which) {
@@ -693,7 +701,7 @@ async function xRoutes(settings, which) {
     return { id, cfg: { ...c, key, model, effort } };
   };
   const list = XLSRoute.xOrder(settings, X_SETS[which]).flatMap((id) => { try { return [mk(id)]; } catch (e) { return []; } });
-  if (!list.length) throw new Error('还没填 Key：点浏览器右上角的插件图标，在「API Key」里填一家就能用');
+  if (!list.length) throw new Error(T('还没填 Key：点浏览器右上角的插件图标，在「API Key」里填一家就能用', 'No key yet: click the extension icon at the top right of the browser and add one provider under “API keys”'));
   const now = Date.now();
   const cooled = (r) => routeCool['tl-' + r.id] > now;
   return [...list.filter((r) => !cooled(r)), ...list.filter(cooled)];
@@ -702,7 +710,7 @@ async function xRoutes(settings, which) {
 const compatBody = (cfg, prompt, imgs, plain) => ({ model: cfg.model, messages: [{ role: 'user', content: xContent('compat', prompt, imgs) }], ...(plain ? {} : { ...cfg.extra, ...(cfg.effort ? { reasoning_effort: cfg.effort } : {}) }) });
 async function inlineImage(url) {
   const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
-  if (!r.ok) throw new Error('图片 ' + r.status);
+  if (!r.ok) throw new Error(T('图片 ', 'Image ') + r.status);
   const u8 = new Uint8Array(await r.arrayBuffer());
   let b = '';
   for (let i = 0; i < u8.length; i += 0x8000) b += String.fromCharCode(...u8.subarray(i, i + 0x8000));
@@ -731,16 +739,16 @@ async function claudeText(r, content, { maxTokens = 4000, effort = 'low' } = {})
     });
     txt = await res.text();
   } catch (e) {
-    throw new Error(e.name === 'AbortError' ? 'Claude 超时' : 'Claude 网络错误：' + e.message);
+    throw new Error(e.name === 'AbortError' ? T('Claude 超时', 'Claude timed out') : T('Claude 网络错误：', 'Claude network error: ') + e.message);
   } finally { clearTimeout(timer); }
   let d = null;
   try { d = JSON.parse(txt); } catch (e) {}
   if (!res.ok || d?.type === 'error') {
-    const err = new Error('Claude：' + ((d?.error && (d.error.message || d.error.type)) || txt.slice(0, 200) || 'HTTP ' + res.status));
+    const err = new Error(T('Claude：', 'Claude: ') + ((d?.error && (d.error.message || d.error.type)) || txt.slice(0, 200) || 'HTTP ' + res.status));
     err.status = res.status;
     throw err;
   }
-  if (d?.stop_reason === 'refusal') throw new Error('Claude 拒绝处理这条');
+  if (d?.stop_reason === 'refusal') throw new Error(T('Claude 拒绝处理这条', 'Claude declined to handle this post'));
   return { text: (d?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim(), tok: (d?.usage?.input_tokens || 0) + (d?.usage?.output_tokens || 0) };
 }
 // 帖子内容 → 各家的消息格式（文字 + 图片链接）
@@ -762,15 +770,15 @@ async function xRun(which, prompt, images, opts) {
         const d = await compatAsk(r.cfg, prompt, images, (b) => compatPost(r.cfg, b));
         out = { text: noThink(d?.choices?.[0]?.message?.content || '').trim(), tok: d?.usage?.total_tokens || 0 };
       }
-      if (!out.text) throw new Error('返回是空的');
+      if (!out.text) throw new Error(T('返回是空的', 'the reply came back empty'));
       await addUsage('tl:x-' + r.id, out.tok);
       return { text: out.text, via: xVia(r), switched: fails.length > 0 };
     } catch (e) {
       if (TL_COOL_RE.test(e.message) || [401, 402, 403, 429].includes(e.status)) await coolDown('tl-' + r.id);
-      fails.push(`${X_NAMES[r.id]}（${String(e.message).slice(0, 80)}）`);
+      fails.push(T(`${X_NAMES[r.id]}（${String(e.message).slice(0, 80)}）`, `${X_NAMES[r.id]} (${String(e.message).slice(0, 80)})`));
     }
   }
-  throw new Error('都没成功：' + fails.join('；'));
+  throw new Error(T('都没成功：', 'Nothing worked: ') + fails.join(T('；', '; ')));
 }
 const xWho = (p) => `${p.author || ''}${p.handle ? ' ' + p.handle : ''}`;
 const xQuoteText = (q) => q.text || q.other || (q.images?.length ? '（没有文字，内容都在图里）' : '（没取到内容）');
@@ -827,7 +835,7 @@ async function xTranslate({ texts, langName, id, truncIdx = -1 }) {
   if (texts.length > 1) {
     parts = r.text.split(/^\s*===\s*\d+\s*===\s*$/m).map((x) => x.trim()).filter((x, i, a) => x || i > 0);
     if (parts[0] === '' ) parts.shift();
-    if (parts.length !== texts.length) throw new Error('译文段数对不上');
+    if (parts.length !== texts.length) throw new Error(T('译文段数对不上', 'The translation has the wrong number of paragraphs'));
   }
   return { parts, via: r.via, switched: r.switched };
 }
@@ -835,7 +843,7 @@ async function xTranslate({ texts, langName, id, truncIdx = -1 }) {
 // to：改完写成哪种语言（「英」按钮），空就是原来的语言
 async function xEdit({ text, context, to = '' }) {
   const draft = String(text || '').trim();
-  if (!draft) throw new Error('回复框是空的');
+  if (!draft) throw new Error(T('回复框是空的', 'The reply box is empty'));
   if (to && !EDIT_LANGS[to]) to = '';
   const { settings } = await chrome.storage.local.get('settings');
   const skill = settings?.xEditSkill !== false, max = settings?.xEditFit !== false ? X_MAX : 0;
@@ -920,7 +928,7 @@ async function xEditContext(c, settings) {
     return out.join('\n');
   };
   const parts = root ? [block(known ? '主帖' : '上面的帖子', root, 1500), block('我正在回复的评论', target, 1000)] : [block(known ? '主帖（我正在回复的就是它）' : '我正在回复的帖子', target, 1500)];
-  const ref = (root ? `参考了${known ? '主帖' : '上面的帖子'}和你回复的那条评论` : `参考了你回复的${known ? '主帖' : '帖子'}`) + (images.length ? `（带了 ${images.length} 张图）` : '');
+  const ref = (root ? T(`参考了${known ? '主帖' : '上面的帖子'}和你回复的那条评论`, `Used the ${known ? 'main post' : 'post above'} and the comment you’re replying to as context`) : T(`参考了你回复的${known ? '主帖' : '帖子'}`, `Used the ${known ? 'main post' : 'post'} you’re replying to as context`)) + (images.length ? T(`（带了 ${images.length} 张图）`, ` (with ${images.length} image${images.length > 1 ? 's' : ''})`) : '');
   return { text: parts.filter(Boolean).join('\n\n'), images, ref };
 }
 // 帖子在时间线上被折叠（"显示更多"）：用 FxTwitter 的公开接口取全文、引用和图片（只传帖子编号）
@@ -980,7 +988,7 @@ async function markDone(marks) {
 // 不问位置：交给浏览器存进「下载」文件夹，重名自动加编号。marks 是要打对号的编号：这批全部存完才打
 async function xSave({ files, marks = [] }) {
   const list = (files || []).filter((f) => mediaUrlOk(f.url) && f.name);
-  if (!list.length) throw new Error('没有能下的文件');
+  if (!list.length) throw new Error(T('没有能下的文件', 'Nothing to download'));
   return dlTurn(async () => {
     const ids = await Promise.all(list.map((f) => chrome.downloads.download({ url: f.url, filename: f.name, saveAs: false, conflictAction: 'uniquify' })));
     if (marks.length) {
@@ -1075,7 +1083,7 @@ async function streamFail(res, who) {
   let d = null;
   try { d = JSON.parse(txt); } catch (e) {}
   const e = d?.error;
-  const err = new Error(who + '：' + ((e && ([e.code, e.message].filter((x) => x && typeof x === 'string').join('：') || e.type)) || txt.slice(0, 200) || 'HTTP ' + res.status));
+  const err = new Error(who + T('：', ': ') + ((e && ([e.code, e.message].filter((x) => x && typeof x === 'string').join(T('：', ': ')) || e.type)) || txt.slice(0, 200) || 'HTTP ' + res.status));
   err.status = res.status;
   return err;
 }
@@ -1092,8 +1100,8 @@ async function claudeStream(r, content, { maxTokens = 4000, effort = 'low' } = {
     let d; try { d = JSON.parse(data); } catch (e) { continue; }
     if (d.type === 'message_start') tok += d.message?.usage?.input_tokens || 0;
     else if (d.type === 'content_block_delta' && d.delta?.type === 'text_delta' && d.delta.text) { text += d.delta.text; onText(d.delta.text); }
-    else if (d.type === 'message_delta') { tok += d.usage?.output_tokens || 0; if (d.delta?.stop_reason === 'refusal') throw new Error('Claude 拒绝处理这条'); }
-    else if (d.type === 'error') throw new Error('Claude：' + (d.error?.message || d.error?.type || '出错'));
+    else if (d.type === 'message_delta') { tok += d.usage?.output_tokens || 0; if (d.delta?.stop_reason === 'refusal') throw new Error(T('Claude 拒绝处理这条', 'Claude declined to handle this post')); }
+    else if (d.type === 'error') throw new Error(T('Claude：', 'Claude: ') + (d.error?.message || d.error?.type || T('出错', 'error')));
   }
   return { text: text.trim(), tok };
 }
@@ -1102,12 +1110,12 @@ const noThink = (t) => (/^\s*<(t(h(i(nk?)?)?)?)?$/.test(t) ? '' : String(t || ''
 // OpenAI 兼容接口边生成边回传
 async function compatStream(cfg, body, onText, signal) {
   const res = await fetch(cfg.base + '/chat/completions', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key }, body: JSON.stringify({ ...body, stream: true }) });
-  if (!res.ok) throw await streamFail(res, '接口');
+  if (!res.ok) throw await streamFail(res, T('接口', 'API'));
   let raw = '', text = '', tok = 0;
   for await (const { data } of sseEvents(res, signal)) {
     if (data.trim() === '[DONE]') break;
     let d; try { d = JSON.parse(data); } catch (e) { continue; }
-    if (d.error) throw new Error('接口：' + ([d.error.code, d.error.message].filter((x) => x && typeof x === 'string').join('：') || '出错'));
+    if (d.error) throw new Error(T('接口：', 'API: ') + ([d.error.code, d.error.message].filter((x) => x && typeof x === 'string').join(T('：', ': ')) || T('出错', 'error')));
     const t = d.choices?.[0]?.delta?.content;
     if (t) { raw += t; const v = noThink(raw); if (v.length > text.length) onText(v.slice(text.length)); text = v; }
     if (d.usage?.total_tokens) tok = d.usage.total_tokens;
@@ -1134,17 +1142,17 @@ async function xRunStream(which, prompt, images, opts, emit, signal) {
       let out;
       if (r.id === 'claude') out = await claudeStream(r, xContent('claude', prompt, images), opts, onText, ac.signal);
       else out = await compatAsk(r.cfg, prompt, images, (b) => compatStream(r.cfg, b, onText, ac.signal));
-      if (!out.text) throw new Error('返回是空的');
+      if (!out.text) throw new Error(T('返回是空的', 'the reply came back empty'));
       await addUsage('tl:x-' + r.id, out.tok);
       return { text: out.text, via, switched: fails.length > 0 };
     } catch (e) {
-      if (signal.aborted) throw new Error('已取消');
-      const msg = e.name === 'AbortError' ? '超时（120 秒）' : String(e.message);
+      if (signal.aborted) throw new Error(T('已取消', 'Cancelled'));
+      const msg = e.name === 'AbortError' ? T('超时（120 秒）', 'timed out (120 s)') : String(e.message);
       if (TL_COOL_RE.test(msg) || [401, 402, 403, 429].includes(e.status)) await coolDown('tl-' + r.id);
-      fails.push(`${X_NAMES[r.id]}（${msg.slice(0, 80)}）`);
+      fails.push(T(`${X_NAMES[r.id]}（${msg.slice(0, 80)}）`, `${X_NAMES[r.id]} (${msg.slice(0, 80)})`));
     } finally { clearTimeout(timer); signal.removeEventListener('abort', stopIt); }
   }
-  throw new Error('都没成功：' + fails.join('；'));
+  throw new Error(T('都没成功：', 'Nothing worked: ') + fails.join(T('；', '; ')));
 }
 
 // ---------------- 「同」配音（回放提前翻译、自带字幕、已保存的字幕）----------------
@@ -1155,7 +1163,7 @@ const DUB_LANG = { zh: 'Chinese', en: 'English', ja: 'Japanese', ko: 'Korean', e
 async function qwenTtsUrl() {
   const { settings } = await chrome.storage.local.get('settings');
   const key = settings?.keys?.qwen;
-  if (!key) throw new Error('「同」配音要千问 Key（设置页「API Key」里填）');
+  if (!key) throw new Error(T('「同」配音要千问 Key（设置页「API Key」里填）', '“Dub” needs a Qwen key (add it under “API keys” in settings)'));
   const q = settings.qwen || {};
   const host = devUrl(settings, 'qwenAudio') ||
     (q.workspaceId ? `https://${q.workspaceId}.${q.region || 'cn-beijing'}.maas.aliyuncs.com`
@@ -1175,14 +1183,14 @@ async function dubTts({ text, voice, lang }) {
   if (!res.ok) {
     let m = await res.text().catch(() => '');
     try { const j = JSON.parse(m); m = j.message || j.code || m; } catch (e) {}
-    throw new Error(`千问 ${res.status} ${String(m).slice(0, 160)}`);
+    throw new Error(T(`千问 ${res.status} ${String(m).slice(0, 160)}`, `Qwen ${res.status} ${String(m).slice(0, 160)}`));
   }
   const parts = [];
   let usage = null, size = 0;
   for await (const { data } of sseEvents(res)) {
     let j;
     try { j = JSON.parse(data); } catch (e) { continue; }
-    if (j.code && !j.output) throw new Error(`千问 ${j.code} ${String(j.message || '').slice(0, 160)}`);
+    if (j.code && !j.output) throw new Error(T(`千问 ${j.code} ${String(j.message || '').slice(0, 160)}`, `Qwen ${j.code} ${String(j.message || '').slice(0, 160)}`));
     const a = j.output?.audio?.data;
     if (a) { const b = Uint8Array.from(atob(a), (c) => c.charCodeAt(0)); parts.push(b); size += b.length; }
     if (j.usage) usage = j.usage;
@@ -1237,7 +1245,7 @@ async function dubLabel({ vkey, clips }) {
       arr = JSON.parse(r.candidates[0].content.parts.map((x) => x.text || '').join(''));
       addUsage('dub-who', 1).catch(() => {});
       break;
-    } catch (e) { err += `${model}: ${String(e.message).slice(0, 60)}；`; console.warn('dub.label', model, e.message); }
+    } catch (e) { err += T(`${model}: ${String(e.message).slice(0, 60)}；`, `${model}: ${String(e.message).slice(0, 60)}; `); console.warn('dub.label', model, e.message); }
   }
   if (!arr) return { labels: out, err };
   if (!Array.isArray(arr)) return out;
@@ -1280,6 +1288,7 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onDisconnect.addListener(() => { closed = true; ac.abort(); });
   const send = (m) => { if (!closed) try { port.postMessage(m); } catch (e) {} };
   port.onMessage.addListener(async (msg) => {
+    await XLSI18N.ready;
     try {
       const { prompt, images } = await xAnalyzePrompt(msg);
       const r = await xRunStream('an', prompt, images, { maxTokens: 3000, effort: 'medium' }, send, ac.signal);
@@ -1490,7 +1499,7 @@ chrome.runtime.onConnect.addListener((port) => {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const h = handlers[msg && msg.type];
   if (!h) return false;
-  Promise.resolve()
+  XLSI18N.ready // 先知道界面语言，返回的提示、报错才是对的语言
     .then(() => h(msg, sender))
     .then((r) => sendResponse(r === undefined ? { ok: true } : r))
     .catch((e) => sendResponse({ error: e.message || String(e) }));
@@ -1543,7 +1552,7 @@ async function tabToggle(tab) {
       await offscreen({ type: 'cap.start', tabId, streamId });
     }
   } catch (e) {
-    const text = '整页取声音失败：' + (e.message || e);
+    const text = T('整页取声音失败：', 'Couldn’t capture the tab’s audio: ') + (e.message || e);
     await inFrames(tabId, (t) => globalThis.XLS?.tabAudio?.notice(t), [best.frameId], [text]);
     return;
   }

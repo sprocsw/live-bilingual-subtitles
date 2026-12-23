@@ -12,7 +12,7 @@
   }
 
   // 服务端的错误：代码和说明都带上（"Arrearage""insufficient_quota" 这类代码才看得出是欠费、额度用完）
-  const errText = (e) => (e ? [e.code, e.message].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join('：') : '');
+  const errText = (e) => (e ? [e.code, e.message].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(T('：', ': ')) : '');
 
   class BaseProvider extends Emitter {
     constructor(settings, id) {
@@ -58,9 +58,9 @@
       });
     }
     describeClose(e) {
-      const why = e.reason ? `：${e.reason}` : '';
-      if (e.code === 1006) return `连接失败（${this.meta.name}）。多半是 API Key 不对、没开通这个模型，或网络不通${why}`;
-      return `连接断开 ${e.code}${why}`;
+      const why = e.reason ? T(`：${e.reason}`, `: ${e.reason}`) : '';
+      if (e.code === 1006) return T(`连接失败（${this.meta.name}）。多半是 API Key 不对、没开通这个模型，或网络不通${why}`, `Connection failed (${this.meta.name}). Most likely the API key is wrong, this model isn’t enabled for it, or the network is down${why}`);
+      return T(`连接断开 ${e.code}${why}`, `Connection closed ${e.code}${why}`);
     }
     // 握手阶段的错误让 connect() 直接失败（带原因）；用着用着出的错交给会话处理
     reportError(msg) {
@@ -113,7 +113,7 @@
       return base + '?key=' + encodeURIComponent(this.settings.keys.gemini);
     }
     async connect() {
-      if (!this.settings.keys.gemini) throw new Error('还没填 Gemini API Key（设置页）');
+      if (!this.settings.keys.gemini) throw new Error(T('还没填 Gemini API Key（设置页）', 'No Gemini API key yet (add it in settings)'));
       return this._open(this.buildUrl());
     }
     onOpen() {
@@ -160,7 +160,7 @@
     needsAuthHeader() { return true; }
     buildUrl() { return (this.settings.devEndpoints?.openai || 'wss://api.openai.com/v1/realtime/translations') + '?model=gpt-realtime-translate'; }
     async connect() {
-      if (!this.settings.keys.openai) throw new Error('还没填 OpenAI API Key（设置页）');
+      if (!this.settings.keys.openai) throw new Error(T('还没填 OpenAI API Key（设置页）', 'No OpenAI API key yet (add it in settings)'));
       return this._open(this.buildUrl());
     }
     onOpen() {
@@ -177,7 +177,7 @@
         // OpenAI 同传关不掉语音（按分钟计费，关了也不省钱）：没开「同」就不理它
         case 'session.output_audio.delta': if (this.settings.dub && m.delta) this.emit('audio', { b64: m.delta, rate: m.sample_rate || 24000 }); return;
         case 'session.closed': this._closedAck = true; return;
-        case 'error': return this.reportError(errText(m.error) || 'OpenAI 返回错误');
+        case 'error': return this.reportError(errText(m.error) || T('OpenAI 返回错误', 'OpenAI returned an error'));
       }
     }
     sendAudioNow(b64) { this._send({ type: 'session.input_audio_buffer.append', audio: b64 }); }
@@ -205,7 +205,7 @@
       return (this.settings.devEndpoints?.qwen || `wss://${host}/api-ws/v1/realtime`) + '?model=qwen3.8-livetranslate-flash-realtime';
     }
     async connect() {
-      if (!this.settings.keys.qwen) throw new Error('还没填阿里云百炼 API Key（设置页）');
+      if (!this.settings.keys.qwen) throw new Error(T('还没填阿里云百炼 API Key（设置页）', 'No Qwen (Alibaba Cloud Model Studio) API key yet (add it in settings)'));
       return this._open(this.buildUrl());
     }
     onOpen() {}
@@ -256,7 +256,7 @@
         }
         case 'response.audio.delta': if (this.settings.dub && m.delta) this.emit('audio', { b64: m.delta, rate: 24000 }); return;
         case 'session.finished': this._finished = true; return;
-        case 'error': return this.reportError(errText(m.error) || '千问返回错误');
+        case 'error': return this.reportError(errText(m.error) || T('千问返回错误', 'Qwen returned an error'));
       }
     }
     sendAudioNow(b64) { this._send({ type: 'input_audio_buffer.append', audio: b64 }); }
@@ -337,7 +337,7 @@
       return base + '?key=' + encodeURIComponent(this.settings.keys.gemini);
     }
     async connect() {
-      if (!this.settings.keys.gemini) throw new Error('还没填 Gemini API Key（设置页）');
+      if (!this.settings.keys.gemini) throw new Error(T('还没填 Gemini API Key（设置页）', 'No Gemini API key yet (add it in settings)'));
       return this._open(this.buildUrl());
     }
     onOpen() {
@@ -406,7 +406,7 @@
       return (this.settings.devEndpoints?.['qwen-asr'] || this.settings.devEndpoints?.qwen || `wss://${host}/api-ws/v1/realtime`) + '?model=qwen3-asr-flash-realtime';
     }
     async connect() {
-      if (!this.settings.keys.qwen) throw new Error('还没填阿里云百炼 API Key（设置页）');
+      if (!this.settings.keys.qwen) throw new Error(T('还没填阿里云百炼 API Key（设置页）', 'No Qwen (Alibaba Cloud Model Studio) API key yet (add it in settings)'));
       return this._open(this.buildUrl());
     }
     onOpen() {}
@@ -426,7 +426,7 @@
           return;
         }
         case 'session.finished': this._finished = true; return;
-        case 'error': return this.reportError(errText(m.error) || '千问返回错误');
+        case 'error': return this.reportError(errText(m.error) || T('千问返回错误', 'Qwen returned an error'));
       }
     }
     sendAudioNow(b64) { this._send({ type: 'input_audio_buffer.append', audio: b64 }); }
@@ -451,7 +451,7 @@
     needsAuthHeader() { return true; }
     buildUrl() { return (this.settings.devEndpoints?.['openai-asr'] || this.settings.devEndpoints?.openai || 'wss://api.openai.com/v1/realtime') + '?intent=transcription'; }
     async connect() {
-      if (!this.settings.keys.openai) throw new Error('还没填 OpenAI API Key（设置页）');
+      if (!this.settings.keys.openai) throw new Error(T('还没填 OpenAI API Key（设置页）', 'No OpenAI API key yet (add it in settings)'));
       return this._open(this.buildUrl());
     }
     onOpen() {
@@ -479,7 +479,7 @@
         }
         case 'conversation.item.input_audio_transcription.failed': this.openTurns = Math.max(0, this.openTurns - 1); return;
         case 'error': {
-          const msg = errText(m.error) || 'OpenAI 返回错误';
+          const msg = errText(m.error) || T('OpenAI 返回错误', 'OpenAI returned an error');
           if (/commit|buffer too small|no (in)?valid audio/i.test(msg)) return; // 提交了一段太短的：不要紧
           return this.reportError(msg);
         }

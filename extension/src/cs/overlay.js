@@ -177,7 +177,7 @@
       // 按钮（单独一个宿主，方便挪进控制栏）
       this.btnHost = document.createElement('xls-btn');
       const bs = this.btnHost.attachShadow({ mode: 'open' });
-      bs.innerHTML = `<style>${BTN_CSS}</style><button class="btn main" type="button"><span class="lbl">译</span><span class="dot"></span></button><button class="btn eye" type="button"><span class="lbl">字</span></button><button class="btn dub off" type="button"><span class="lbl">同</span></button><button class="btn mdl" type="button"><span class="lbl"></span></button>`;
+      bs.innerHTML = `<style>${BTN_CSS}</style><button class="btn main" type="button"><span class="lbl"></span><span class="dot"></span></button><button class="btn eye" type="button"><span class="lbl"></span></button><button class="btn dub off" type="button"><span class="lbl"></span></button><button class="btn mdl" type="button"><span class="lbl"></span></button>`;
       this.btn = bs.querySelector('.main');
       this.lbl = this.btn.querySelector('.lbl');
       this.eye = bs.querySelector('.eye');
@@ -345,22 +345,22 @@
 
     /** off | connecting | live | cached | paused | err */
     setState(state, detail = '') {
-      this.state = state;
+      this.state = state; this.detail = detail;
       this.btn.className = 'btn main ' + (state === 'off' ? '' : 'on ' + state);
       if (state === 'off') { this.muted = false; this.dub = false; this.model = null; } // 关了再开：字幕默认显示，「同」默认关
       this._eyeState();
       const titles = {
-        off: '实时字幕：已关闭（点击开启）',
-        connecting: '正在连接…',
-        live: '正在实时转写/翻译（点击关闭）',
-        cached: '正在播放已保存的字幕，不调用 API（点击关闭）',
-        prefetch: '正在提前翻译这一段（点击关闭）',
-        paused: '已开启，视频播放时开始（点击关闭）',
-        err: '出错了：' + detail,
+        off: T('实时字幕：已关闭（点击开启）', 'Live subtitles: off (click to turn on)'),
+        connecting: T('正在连接…', 'Connecting…'),
+        live: T('正在实时转写/翻译（点击关闭）', 'Transcribing and translating live (click to turn off)'),
+        cached: T('正在播放已保存的字幕，不调用 API（点击关闭）', 'Playing saved subtitles, no API calls (click to turn off)'),
+        prefetch: T('正在提前翻译这一段（点击关闭）', 'Translating this part ahead of time (click to turn off)'),
+        paused: T('已开启，视频播放时开始（点击关闭）', 'On, starts when the video plays (click to turn off)'),
+        err: T('出错了：', 'Something went wrong: ') + detail,
       };
       this.btn.title = titles[state] || '';
       this.btn.setAttribute('aria-label', this.btn.title);
-      this.lbl.textContent = state === 'err' ? '译!' : '译';
+      this.lbl.textContent = state === 'err' ? T('译!', 'Sub!') : T('译', 'Sub');
     }
 
     // 回放已保存的字幕：每个参数 { id, text, s, e, at（现在播到的时间）, w（逐词时间，可没有）, spk }
@@ -429,17 +429,22 @@
       this._syncTrack();
     }
     _eyeState() {
+      this.eye.querySelector('.lbl').textContent = T('字', 'Text');
+      this.dubBtn.querySelector('.lbl').textContent = T('同', 'Dub');
       const vis = this.state && this.state !== 'off';
       this.eye.className = 'btn eye' + (vis ? ' vis on' : '') + (this.muted ? ' muted' : '');
-      this.eye.title = this.muted ? '字幕已隐藏，翻译照常进行并保存（点击显示字幕）' : '隐藏字幕，翻译照常进行并保存（点击）';
+      this.eye.title = this.muted ? T('字幕已隐藏，翻译照常进行并保存（点击显示字幕）', 'Subtitles hidden; translation keeps running and saving (click to show them)') : T('隐藏字幕，翻译照常进行并保存（点击）', 'Hide the subtitles; translation keeps running and saving');
       this.eye.setAttribute('aria-label', this.eye.title);
       const dv = vis; // 「译」开着就有「同」：直播用同传语音，回放、自带字幕按字幕配音
       this.dubBtn.className = 'btn dub' + (dv ? ' vis' : '') + (this.dub ? ' on' : ' off');
-      this.dubBtn.title = this.dub ? '同传语音已开：播放译文语音、原声压低（点击关闭）' : '同传语音：默认关闭，省钱（点击开启：播放译文语音，声音跟着原说话人，原声压低；费用会高一些）';
+      this.dubBtn.title = this.dub ? T('同传语音已开：播放译文语音、原声压低（点击关闭）', 'Dubbing is on: translated voice playing, original audio lowered (click to turn off)') : T('同传语音：默认关闭，省钱（点击开启：播放译文语音，声音跟着原说话人，原声压低；费用会高一些）', 'Dubbing: off by default to save money (click to hear the translation in a voice that follows the speaker, with the original audio lowered; costs a bit more)');
       this.dubBtn.setAttribute('aria-label', this.dubBtn.title);
       this.mdlBtn.className = 'btn mdl' + (vis && this.model ? ' vis' : '');
       if (!vis) this._closeMenu();
     }
+
+    /** 换了界面语言：按钮上的字和提示重写一遍 */
+    relabel() { this.setState(this.state || 'off', this.detail); }
 
     /** 播放器上显示现在用的模型 */
     setModel(m) {
@@ -465,9 +470,9 @@
       const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
       const el = this.menuEl || document.createElement('div');
       el.className = 'menu';
-      el.innerHTML = '<div class="hd">换一个模型（只这次；以后都用哪个到设置页定）</div>' +
+      el.innerHTML = T('<div class="hd">换一个模型（只这次；以后都用哪个到设置页定）</div>', '<div class="hd">Switch model (just this time; set the default in settings)</div>') +
         m.menu.map((x) => `<button type="button" data-i="${x.i}" class="${x.on ? 'on' : ''}">${x.on ? '✓ ' : ''}${esc(x.name)}<span class="sub">${esc(x.tier)}</span>${x.bad ? `<span class="why">${esc(x.bad)}</span>` : ''}</button>`).join('') +
-        '<div class="ft">按顺序从便宜到贵；用不了的排在最后</div>';
+        T('<div class="ft">按顺序从便宜到贵；用不了的排在最后</div>', '<div class="ft">Cheapest first; the ones that aren’t working are last</div>');
       if (!this.menuEl) {
         this.menuEl = el;
         el.addEventListener('click', (e) => {
@@ -515,7 +520,7 @@
         return;
       }
       if (!this.track) {
-        this.track = v.addTextTrack('subtitles', '实时字幕', 'und');
+        this.track = v.addTextTrack('subtitles', T(...XLS.TRACK_LABELS), 'und');
         this._styleTrack();
       }
       if (this.track.mode !== 'showing') { this.track.mode = 'showing'; this._styleTrack(); }

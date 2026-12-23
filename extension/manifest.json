@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "实时双语字幕",
-  "version": "0.5.1",
+  "name": "__MSG_name__",
+  "default_locale": "en",
+  "version": "0.6.0",
   "minimum_chrome_version": "116",
-  "description": "给网页上的视频和直播加双语字幕（上原文、下译文）。回放视频提前转写翻译，字幕和说话同步、能分说话人；直播实时同传；翻过的自动缓存不再花钱。",
+  "description": "__MSG_desc__",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -44,6 +45,7 @@
         "<all_urls>"
       ],
       "js": [
+        "src/i18n.js",
         "src/route-core.js",
         "src/cs/common.js",
         "src/cs/audio.js",
@@ -66,7 +68,7 @@
   ],
   "options_page": "options/options.html",
   "action": {
-    "default_title": "实时双语字幕",
+    "default_title": "__MSG_name__",
     "default_popup": "popup/popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -86,7 +88,7 @@
       "suggested_key": {
         "default": "Alt+Shift+Y"
       },
-      "description": "开始/停止整页取声音翻译"
+      "description": "__MSG_cmd__"
     }
   },
   "web_accessible_resources": [
