@@ -1,5 +1,7 @@
 # 实时双语字幕
 
+[English](README.en.md) · **中文**
+
 看英文视频、刷 X 用的浏览器小插件。免费，用你自己的 API Key。
 
 **[下载最新版压缩包](https://github.com/sprocsw/live-bilingual-subtitles/releases/latest)** · Windows、Mac、Linux 的 Chrome 都能装
@@ -136,7 +138,3 @@ Windows 能装，插件里没有只认 Mac 的东西。不过目前只在 Mac �
 代码用 [MIT 许可](LICENSE)。其中「去掉 AI 味」的中文改写规则改编自别人的作品，**只能非商业使用**，见 [NOTICE.md](NOTICE.md)。
 
 和 X、Google、OpenAI、Anthropic、阿里云、DeepSeek 等公司没有关系，名字和商标归各自所有。
-
----
-
-**English**: A Chrome extension (Manifest V3) that adds live bilingual subtitles to any web video, dubs it, and translates, explains or downloads X posts. Bring your own API key (Gemini, OpenAI, Claude, Qwen, or any OpenAI-compatible endpoint). The interface is in Chinese. Download the zip from [Releases](https://github.com/sprocsw/live-bilingual-subtitles/releases/latest), unzip, then load the `extension` folder from `chrome://extensions` in developer mode.
