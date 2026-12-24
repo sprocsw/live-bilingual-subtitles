@@ -178,6 +178,9 @@ details.fold > .opt:first-of-type { border-top: 1px solid var(--line-soft); }
 .xgrid select { width: 100%; min-width: 0; }
 .xgrid .note { grid-column: 2 / -1; margin: -4px 0 4px; }
 .xgrid .note:empty { display: none; }
+#modelUps .opt, #modelUps .opt:first-child { padding: 11px 18px; border-top: 1px solid var(--line-soft); }
+#modelUps .btns { display: flex; gap: 8px; }
+#modelUps .ask .lbl { color: var(--acc); }
 :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 @media (max-width: 760px) { .ai { grid-template-columns: 1fr; } .xgrid { grid-template-columns: 1fr 1fr; } .xgrid .h { display: none; } .xgrid .lbl, .xgrid .note { grid-column: 1 / -1; } .opt.key .ctl, .compat .ctl { max-width: none; justify-content: flex-start; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } html { scroll-behavior: auto; } }

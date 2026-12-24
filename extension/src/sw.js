@@ -3,7 +3,8 @@ import './route-core.js'; // 设置 globalThis.XLSRoute
 import { toSentences, secOf } from './la-core.js';
 import { copyText } from './x-copy.js';
 import { mediaPlan, mediaUrlOk } from './x-media.js';
-import { editPrompt, shortenPrompt, cleanEdit, xLen, X_MAX, EDIT_LANGS } from './x-edit.js';
+import { plan, newer, seriesOf, priceTable } from './model-up.js';
+import { editPrompt, askEditPrompt, shortenPrompt, cleanEdit, xLen, X_MAX, EDIT_LANGS } from './x-edit.js';
 // 后台：字幕缓存（IndexedDB）、用量统计、给 WebSocket 握手加鉴权头（declarativeNetRequest）
 
 // ---------------- IndexedDB ----------------
@@ -687,8 +688,16 @@ const X_SETS = { tl: 'xTranslate', an: 'xAnalyze', ed: 'xEdit' }; // 翻、析�
 async function xRoutes(settings, which) {
   const { routeCool = {} } = await chrome.storage.local.get('routeCool');
   const sel = XLSRoute.xPick(settings, X_SETS[which]);
-  const mk = (id) => {
-    const key = XLSRoute.xKey(settings, id), { model, effort } = sel[id];
+  const mk = (id) => xRoute(settings, id, sel[id]);
+  const list = XLSRoute.xOrder(settings, X_SETS[which]).flatMap((id) => { try { return [mk(id)]; } catch (e) { return []; } });
+  if (!list.length) throw new Error(T('还没填 Key：点浏览器右上角的插件图标，在「API Key」里填一家就能用', 'No key yet: click the extension icon at the top right of the browser and add one provider under “API keys”'));
+  const now = Date.now();
+  const cooled = (r) => routeCool['tl-' + r.id] > now;
+  return [...list.filter((r) => !cooled(r)), ...list.filter(cooled)];
+}
+// 一家的接口地址、Key、模型
+function xRoute(settings, id, { model, effort }) {
+    const key = XLSRoute.xKey(settings, id);
     if (id === 'claude') return { id, key, url: devUrl(settings, 'claude') || CLAUDE_API, model, effort };
     // 别的都是 OpenAI 兼容接口。inline：对方服务器取不到 X 的图（国内的、或只收内嵌图的），先在这边下好再发
     const c = {
@@ -699,12 +708,6 @@ async function xRoutes(settings, which) {
       cpa: () => ({ base: devUrl(settings, 'cpa') || String(settings.cpaBase || '').trim().replace(/\/+$/, '') || XLSRoute.CPA_BASE }),
     }[id]();
     return { id, cfg: { ...c, key, model, effort } };
-  };
-  const list = XLSRoute.xOrder(settings, X_SETS[which]).flatMap((id) => { try { return [mk(id)]; } catch (e) { return []; } });
-  if (!list.length) throw new Error(T('还没填 Key：点浏览器右上角的插件图标，在「API Key」里填一家就能用', 'No key yet: click the extension icon at the top right of the browser and add one provider under “API keys”'));
-  const now = Date.now();
-  const cooled = (r) => routeCool['tl-' + r.id] > now;
-  return [...list.filter((r) => !cooled(r)), ...list.filter(cooled)];
 }
 // OpenAI 兼容接口的请求体：支持推理强度的带上
 const compatBody = (cfg, prompt, imgs, plain, more = []) => ({ model: cfg.model, messages: [{ role: 'user', content: xContent('compat', prompt, imgs) }, ...more], ...(plain ? {} : { ...cfg.extra, ...(cfg.effort ? { reasoning_effort: cfg.effort } : {}) }) });
@@ -772,6 +775,7 @@ async function xRun(which, prompt, images, opts) {
       }
       if (!out.text) throw new Error(T('返回是空的', 'the reply came back empty'));
       await addUsage('tl:x-' + r.id, out.tok);
+      modelCheck().catch(() => {}); // 每天顺便看一次有没有新版模型
       return { text: out.text, via: xVia(r), switched: fails.length > 0 };
     } catch (e) {
       if (TL_COOL_RE.test(e.message) || [401, 402, 403, 429].includes(e.status)) await coolDown('tl-' + r.id);
@@ -859,6 +863,14 @@ async function xEdit({ text, context, to = '' }) {
     } catch (e) { break; }
   }
   return { text: out, via: r.via, switched: r.switched, len: xLen(out), was: xLen(draft), max, to, ref: ctx.ref };
+}
+// 「析」下面接着问时的「改」：参考是原帖和最近一段回答，用「改」选的那家模型
+async function xAskEdit({ text, post = '', last = '' }) {
+  const draft = String(text || '').trim();
+  if (!draft) throw new Error(T('输入框是空的', 'The box is empty'));
+  const context = [post && `帖子：\n${post.slice(0, 1800)}`, last && `我刚看完的回答：\n${last.slice(0, 1800)}`].filter(Boolean).join('\n\n');
+  const r = await xRun('ed', askEditPrompt({ draft, context }), [], { maxTokens: 4000, effort: 'low' });
+  return { text: cleanEdit(r.text, draft), via: r.via, switched: r.switched };
 }
 // 「改」的参考：回复主帖只带主帖；回复评论带这条评论和主帖。中间的楼层、视频都不带
 // 页面认不出主帖（时间线上的弹窗）时，用 FxTwitter 顺着"回复的是哪条"往上找，最多 8 层
@@ -1051,7 +1063,7 @@ async function xAnalyzePrompt({ post, id, langName }) {
     `1. 一句话概括：这条帖子在说什么。\n2. 背景：涉及的人物、机构、事件和来龙去脉（你确定知道的才写；不确定的明确说"不确定"，不要编）。\n` +
     `3. 要点与立场：作者的核心观点、态度、潜台词；如果是回复或引用，说清楚对方说了什么（内容在图里就先把图里的话讲明白）、在回应谁、分歧在哪。\n4. 值得注意：可能的夸大、误导、遗漏或需要核实的说法；对读者有什么影响。\n` +
     `简洁、有信息量，总共不超过 400 字；用小标题和短列表，不要客套话。\n\n` + xPostText({ ...post, pics: pics.note });
-  return { prompt, images: pics.urls };
+  return { prompt, images: pics.urls, text: xPostText({ ...post, pics: '' }) };
 }
 // 「析」下面接着问：第一条还是分析时那份（帖子全文、引用、上一楼、图），后面接上分析和前面的问答，最后是新问题
 const ASK_KEEP = 12; // 问答太多时只带最近这些轮（帖子和分析一直带着）
@@ -1152,6 +1164,7 @@ async function xRunStream(which, prompt, images, opts, emit, signal) {
       else out = await compatAsk(r.cfg, prompt, images, (b) => compatStream(r.cfg, b, onText, ac.signal), opts.more);
       if (!out.text) throw new Error(T('返回是空的', 'the reply came back empty'));
       await addUsage('tl:x-' + r.id, out.tok);
+      modelCheck().catch(() => {});
       return { text: out.text, via, switched: fails.length > 0 };
     } catch (e) {
       if (signal.aborted) throw new Error(T('已取消', 'Cancelled'));
@@ -1299,16 +1312,132 @@ chrome.runtime.onConnect.addListener((port) => {
     await XLSI18N.ready;
     try {
       // 接着问：页面把分析时用的那份内容带回来，不用重新去读帖子（后台随时会被浏览器收掉，记在这边靠不住）
-      const { prompt, images } = msg.ask ? msg.ctx : await xAnalyzePrompt(msg);
+      const { prompt, images, text } = msg.ask ? msg.ctx : await xAnalyzePrompt(msg);
       const r = await xRunStream('an', prompt, images, { maxTokens: 3000, effort: 'medium', more: msg.ask ? askMore(msg) : [] }, send, ac.signal);
-      send({ type: 'done', ...r, ...(msg.ask ? {} : { ctx: { prompt, images } }) });
+      send({ type: 'done', ...r, ...(msg.ask ? {} : { ctx: { prompt, images, text } }) });
     } catch (e) { send({ type: 'error', error: e.message || String(e) }); }
   });
 });
 
+// ---------------- 模型出新版：同系列、不涨价的自动换，涨价的提示（规则在 model-up.js）----------------
+// 只管 X 帖子的「翻」「析」「改」（「接着问」跟着「析」）。字幕、配音的模型不动：接口常跟着版本变，换错了字幕会断
+// 每天最多查一次，用到 X 功能或打开设置页时顺便查。换之前先用新模型问一句，答得出来才换
+// 记在 modelUp：at 上次查的时间；log 换过的；ask 要问用户的；no 用户说不换的版本；hold 用户固定住、不自动换的系列（家|系列）
+const DAY = 864e5;
+const upLine = (id) => XLSRoute.X_LINES.find((l) => l.id === id);
+const upHold = (line, model) => line + '|' + (seriesOf(model)?.series || model);
+async function listModels(settings, line) {
+  const key = XLSRoute.xKey(settings, line), dev = devUrl(settings, 'models');
+  const bearer = { Authorization: 'Bearer ' + key };
+  const [url, headers] = dev ? [dev + '/' + line, {}] : line === 'claude' ? ['https://api.anthropic.com/v1/models?limit=100', { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }]
+    : line === 'gemini' ? [GAPI + 'models?pageSize=200', { 'X-Goog-Api-Key': key }]
+    : [xRoute(settings, line, {}).cfg.base + '/models', bearer];
+  const r = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error(line + ' ' + r.status);
+  const j = await r.json();
+  const ids = (j.data || j.models || []).map((m) => String(m.id || m.name || '').replace(/^models\//, ''));
+  return line === 'claude' ? ids : ids.filter((id) => (line === 'cpa' ? XLSRoute.cpaTextModel(id) : XLSRoute.textModel(line, id)));
+}
+async function modelPrices(settings) {
+  const r = await fetch(devUrl(settings, 'prices') || 'https://openrouter.ai/api/v1/models', { credentials: 'omit', signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error('OpenRouter ' + r.status);
+  return priceTable(await r.json());
+}
+// 用新模型问一句：列表里有的不一定调得通
+async function tryModel(settings, line, model, effort) {
+  const r = xRoute(settings, line, { model, effort }), q = '只回复两个字：你好';
+  if (line === 'claude') await claudeText(r, xContent('claude', q), { maxTokens: 300 });
+  else await compatPost(r.cfg, compatBody(r.cfg, q, []));
+}
+// 三个功能里，这一家现在用 from 的，都换成 to
+const upUses = (settings, line, model) => Object.keys(XLSRoute.X_FEATS).filter((f) => XLSRoute.xPick(settings, f)[line].model === model);
+async function upSwap(line, from, to) {
+  const { settings = {} } = await chrome.storage.local.get('settings'); // 重新读：查的这会儿用户可能改过
+  const hit = upUses(settings, line, from);
+  if (!hit.length) return [];
+  const { modelLists = {} } = await chrome.storage.local.get('modelLists');
+  if (modelLists[line]) modelLists[line].at = 0; // 设置页下次重新取列表，新模型才在里面
+  await chrome.storage.local.set({ modelLists, settings: { ...settings, ...Object.fromEntries(hit.map((f) => [f + upLine(line).suf + 'Model', to])) } });
+  return hit;
+}
+async function upSave(up) {
+  await chrome.storage.local.set({ modelUp: up });
+  const n = (up.ask || []).length;
+  try { await chrome.action.setBadgeBackgroundColor({ color: '#1d9bf0' }); await chrome.action.setBadgeText({ text: n ? String(n) : '' }); } catch (e) {}
+}
+const upLoad = async () => ({ at: 0, log: [], ask: [], no: {}, hold: {}, ...(await chrome.storage.local.get('modelUp')).modelUp });
+const upTurn = (fn) => withLock('__models', fn);
+let upTried = 0; // 查失败了：这次后台运行期间一小时内不再试
+async function modelCheck(force = false) {
+  const now = Date.now();
+  if (!force && now - upTried < 3600e3) return null;
+  upTried = now;
+  return upTurn(async () => {
+    const up = await upLoad();
+    if (!force && now - up.at < DAY) return up;
+    const { settings = {} } = await chrome.storage.local.get('settings');
+    if (settings.devEndpoints && !devUrl(settings, 'models')) return up; // 自动测试里没给假的列表：不去碰真接口
+    const lines = XLSRoute.X_LINES.map((l) => l.id).filter((id) => id !== 'compat' && XLSRoute.xKey(settings, id));
+    const picks = Object.keys(XLSRoute.X_FEATS).map((f) => [f, XLSRoute.xPick(settings, f)]);
+    const got = {};
+    await Promise.all(lines.map(async (l) => { try { got[l] = await listModels(settings, l); } catch (e) { console.warn('[XLS] 模型列表', e.message); } }));
+    const todo = []; // 有新版的：每家每个在用的模型一项
+    for (const l of Object.keys(got)) for (const m of new Set(picks.map(([, p]) => p[l].model))) if (newer(m, got[l]).length) todo.push({ line: l, from: m });
+    let prices = {};
+    if (todo.length) try { prices = await modelPrices(settings); } catch (e) { console.warn('[XLS] 价目表', e.message); return { ...up, err: e.message }; } // 没有价格就没法判断：这次不动，过会儿再查
+    const ask = (up.ask || []).filter((a) => lines.includes(a.line) && !got[a.line]); // 这次没取到列表的，原来的提示留着
+    for (const { line, from } of todo) {
+      const p = plan(from, got[line], prices);
+      const free = settings.xModelAuto !== false && !up.hold[upHold(line, from)];
+      let cur = from;
+      if (p.auto && free) {
+        const effs = [...new Set(upUses(settings, line, from).map((f) => XLSRoute.xPick(settings, f)[line].effort))];
+        try {
+          await Promise.all(effs.map((e) => tryModel(settings, line, p.auto, e)));
+          if ((await upSwap(line, from, p.auto)).length) { up.log.unshift({ line, from, to: p.auto, at: Date.now(), old: p.old, price: p.autoPrice }); cur = p.auto; }
+        } catch (e) { console.warn('[XLS] 新模型没试通', p.auto, e.message); }
+      }
+      // 只提示正在用的那几家；用户说过不换的版本不再提
+      const inUse = picks.some(([, s]) => s.via === line && s[line].model === from);
+      const to = p.ask || (free ? '' : p.auto);
+      if (to && inUse && !up.no[line + '|' + to]) ask.push({ line, from: cur, to, old: p.old, price: p.ask ? p.askPrice : p.autoPrice });
+    }
+    up.ask = ask;
+    up.log = up.log.slice(0, 10);
+    if (Object.keys(got).length || !lines.length) up.at = now;
+    await upSave(up);
+    return up;
+  });
+}
+// 用户在设置页点的：take 换上（涨价的）、skip 不换这个版本、back 换回原来的、pin 在下拉框里自己选了模型
+const upAct = ({ act, line, from, to }) => upTurn(async () => {
+  const up = await upLoad(), k = line + '|' + to;
+  const { settings = {} } = await chrome.storage.local.get('settings');
+  if (!upLine(line)) throw new Error('bad');
+  if (act === 'take') {
+    const effs = [...new Set(upUses(settings, line, from).map((f) => XLSRoute.xPick(settings, f)[line].effort))];
+    await Promise.all(effs.map((e) => tryModel(settings, line, to, e)));
+    await upSwap(line, from, to);
+    const a = up.ask.find((x) => x.line === line && x.to === to);
+    up.log.unshift({ line, from, to, at: Date.now(), old: a?.old || null, price: a?.price || null });
+    delete up.hold[upHold(line, to)];
+  } else if (act === 'skip') up.no[k] = 1;
+  else if (act === 'back') { await upSwap(line, to, from); up.no[k] = 1; up.hold[upHold(line, from)] = 1; up.log = up.log.filter((x) => !(x.line === line && x.from === from && x.to === to)); }
+  else if (act === 'pin') { // 明明有新版却选了旧的：当成想固定用它，不自动换；选了最新的就取消固定
+    const { modelLists = {} } = await chrome.storage.local.get('modelLists');
+    if (newer(from, (modelLists[line]?.list || []).map((m) => m.id)).length) up.hold[upHold(line, from)] = 1; else delete up.hold[upHold(line, from)];
+  }
+  if (act !== 'pin') up.ask = up.ask.filter((x) => !(x.line === line && (x.to === to || x.from === from)));
+  await upSave(up);
+  return up;
+});
+
 const handlers = {
+  'models.check': ({ force }) => modelCheck(!!force),
+  'models.act': (msg) => upAct(msg),
   'x.translate': (msg) => xTranslate(msg),
   'x.edit': (msg) => xEdit(msg),
+  'x.askEdit': (msg) => xAskEdit(msg),
   'x.ctxWarm': (msg) => xCtxWarm(msg),
   'x.copy': (msg) => xCopy(msg),
   'x.media': (msg) => xMedia(msg),

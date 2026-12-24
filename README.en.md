@@ -71,6 +71,7 @@ You can also connect a ChatGPT account that has Codex, through a separate open-s
 **Privacy**
 - There is no server of mine and no data collection.
 - The sound, subtitles, posts and images you translate go straight to the AI provider you picked. Google may use free-tier Gemini content to improve its products.
+- When a newer version of the model used for X posts comes out at the same or a lower price, the extension switches to it. If it costs more, you're asked first. Prices come from [OpenRouter](https://openrouter.ai/models)'s public list, and none of your content is sent. You can turn this off or switch back in the X posts settings.
 - To fetch long posts, conversations and download links, the post's ID is sent to [FxTwitter](https://github.com/FxEmbed/FxEmbed), a third-party service.
 - **Don't use it on private or confidential calls and videos.**
 

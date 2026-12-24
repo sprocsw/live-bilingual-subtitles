@@ -91,6 +91,7 @@ Gemini、OpenAI、Claude 在中国大陆一般连不上，可以用千问或 Dee
 **隐私**
 - 没有自己的服务器，不收集数据。
 - 要翻译的声音、字幕、帖子和配图会直接发给你选的那家模型公司。Gemini 免费层的内容，Google 可能拿去改进产品。
+- X 帖子用的模型出了同系列新版、价格不涨，会自动换上；更贵的先问你。价格取自 [OpenRouter](https://openrouter.ai/models) 的公开价目表，不会发送你的内容。设置页「刷 X」里能关掉或换回。
 - 取长帖全文、对话和下载地址时，会把帖子编号发给第三方服务 [FxTwitter](https://github.com/FxEmbed/FxEmbed)。
 - **私密、涉密的会议和视频不要用它翻。**
 

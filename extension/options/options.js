@@ -46,6 +46,7 @@ async function load() {
   $('#openaiCredit').checked = s.openaiCredit !== false;
   $('#xPostTools').checked = s.xPostTools !== false;
   $('#xDlAsk').checked = s.xDlAsk !== false;
+  $('#xModelAuto').checked = s.xModelAuto !== false;
   $('#key-cpa').value = s.keys.cpa || '';
   $('#cpaBase').value = s.cpaBase || '';
   for (const f of Object.keys(XLSRoute.X_FEATS)) xSel[f] = XLSRoute.xPick(s, f);
@@ -172,6 +173,7 @@ function collect(prev) {
     openaiCredit: $('#openaiCredit').checked,
     xPostTools: $('#xPostTools').checked,
     xDlAsk: $('#xDlAsk').checked,
+    xModelAuto: $('#xModelAuto').checked,
     ...xRouteSettings(),
     xEditTool: $('#xEditTool').checked,
     xEditSkill: $('#xEditSkill').checked,
@@ -632,9 +634,40 @@ function xRouteSettings() {
   return o;
 }
 document.querySelectorAll('.xvia').forEach((el) => el.addEventListener('change', () => { xSel[el.dataset.feat].via = el.value; renderXRoutes(); refreshModels(false); }));
-document.querySelectorAll('.xmodel').forEach((el) => el.addEventListener('change', () => { const s = xSel[el.dataset.feat]; s[s.via].model = el.value; renderXRoutes(); }));
+document.querySelectorAll('.xmodel').forEach((el) => el.addEventListener('change', () => { const s = xSel[el.dataset.feat]; s[s.via].model = el.value; renderXRoutes(); if (s.via !== 'compat') XLS.bg('models.act', { act: 'pin', line: s.via, from: el.value }).catch(() => {}); }));
 document.querySelectorAll('.xeffort').forEach((el) => el.addEventListener('change', () => { const s = xSel[el.dataset.feat]; s[s.via].effort = el.value; }));
-$('#xModelsRefresh').addEventListener('click', () => { $('#xModelsMsg').textContent = T(' 刷新中…', ' Refreshing…'); refreshModels(true); });
+$('#xModelsRefresh').addEventListener('click', () => { $('#xModelsMsg').textContent = T(' 刷新中…', ' Refreshing…'); refreshModels(true); checkUps(true); });
+// ---- 模型出了新版：要问的（更贵、查不到价格）和换过的 ----
+const upLib = import('../src/model-up.js');
+const usd = (n) => '$' + String(+n.toFixed(2));
+async function renderUps(err = '') {
+  const { niceName } = await upLib, { modelUp = {} } = await chrome.storage.local.get('modelUp');
+  const row = (kind, x, lbl, desc, btns) => `<div class="opt ${kind}" data-line="${esc(x.line)}" data-from="${esc(x.from)}" data-to="${esc(x.to)}"><div class="info"><div class="lbl">${esc(lbl)}</div><div class="desc">${esc(desc)}</div></div><div class="btns">${btns.map(([a, t]) => `<button type="button" class="ghost" data-act="${a}">${t}</button>`).join('')}</div></div>`;
+  const cost = (x) => {
+    if (!x.old || !x.price) return T('没查到价格', 'price unknown');
+    const same = x.old.in === x.price.in && x.old.out === x.price.out;
+    const p = (v) => T(`输入 ${usd(v.in)}、输出 ${usd(v.out)}`, `${usd(v.in)} in, ${usd(v.out)} out`);
+    return same ? T(`价格一样：${p(x.price)}`, `same price: ${p(x.price)}`) : T(`${x.price.in > x.old.in || x.price.out > x.old.out ? '更贵' : '更便宜'}：${p(x.old)} → ${p(x.price)}`, `${x.price.in > x.old.in || x.price.out > x.old.out ? 'costs more' : 'cheaper'}: ${p(x.old)} → ${p(x.price)}`);
+  };
+  const unit = T('（每百万 token）', ' (per million tokens)');
+  const asks = (modelUp.ask || []).map((x) => row('ask', x, T(`${lineName(x.line)}：有新版 ${niceName(x.to)}，要换吗？`, `${lineName(x.line)}: ${niceName(x.to)} is out. Switch to it?`), T(`现在用 ${niceName(x.from)}。`, `You’re on ${niceName(x.from)}; `) + cost(x) + (x.price && x.old ? unit : ''), [['take', T('换上', 'Switch')], ['skip', T('不换', 'Skip')]]));
+  const logs = (modelUp.log || []).filter((x) => Date.now() - x.at < 30 * 864e5).slice(0, 5).map((x) => row('done', x, `${lineName(x.line)}：${niceName(x.from)} → ${niceName(x.to)}`.replace('：', T('：', ': ')), T(`${new Date(x.at).toLocaleDateString('zh-CN')} 换的，`, `Switched ${new Date(x.at).toLocaleDateString('en-US')}, `) + cost(x) + (x.price && x.old ? unit : ''), [['back', T('换回', 'Switch back')]]));
+  $('#modelUps').innerHTML = asks.concat(logs).join('') + (err ? `<div class="opt"><div class="desc warn-text">${esc(err)}</div></div>` : '');
+}
+async function checkUps(force) {
+  const r = await XLS.bg('models.check', { force }).catch((e) => ({ err: e.message }));
+  renderUps(force && r?.err ? T('没查到新版：', 'Couldn’t check for new versions: ') + r.err : '');
+}
+$('#modelUps').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'), d = b?.closest('.opt')?.dataset;
+  if (!d) return;
+  b.disabled = true;
+  let err = '';
+  try { await XLS.bg('models.act', { act: b.dataset.act, line: d.line, from: d.from, to: d.to }); }
+  catch (x) { err = T('没换成：', 'Couldn’t switch: ') + x.message; }
+  renderUps(err);
+});
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.modelUp) renderUps(); });
 ['#key-claude', '#key-cpa', '#cpaBase', '#key-openai', '#key-gemini', '#key-qwen'].forEach((id) => $(id).addEventListener('change', () => refreshModels(true)));
 $('#tlModel').addEventListener('change', () => { for (const f of Object.keys(XLSRoute.X_FEATS)) xSel[f].compat.model = $('#tlModel').value.trim(); renderXRoutes(); });
 
@@ -784,6 +817,7 @@ async function fillFromBackupFile() {
 }
 
 fillFromBackupFile().catch(() => 0).then((n) => load().then(() => {
+  renderUps(); checkUps(false);
   showPanel(location.hash.slice(1) || 'keys'); renderUsage(); cacheSummary(); backupState();
   if (n) { const out = $('#res-backup'); out.className = 'res ok'; out.textContent = T(`✓ 从备份文件填回了 ${n} 个空着的 Key`, `✓ Filled in ${n} missing key${n === 1 ? '' : 's'} from the backup file`); }
 }));

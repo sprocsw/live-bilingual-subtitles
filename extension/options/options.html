@@ -227,6 +227,15 @@
           <div class="desc note" id="xEditModelNote"></div>
         </div>
         <p class="foot">选的那家没填 Key 或出错，会自动换别家。<button type="button" class="ghost" id="xModelsRefresh">刷新模型列表</button><span id="xModelsMsg"></span></p>
+
+        <h3 class="sub">模型出了新版</h3>
+        <div class="group">
+          <div class="opt">
+            <div class="info"><div class="lbl">价格不涨就自动换上</div><div class="desc">只换同系列的新版，比如 Sonnet 换 Sonnet。每天查一次，试通了才换。更贵的会先问你。</div></div>
+            <label class="switch"><input id="xModelAuto" type="checkbox"><span></span></label>
+          </div>
+          <div id="modelUps"></div>
+        </div>
       </section>
 
       <!-- 用量、存下来的字幕 -->

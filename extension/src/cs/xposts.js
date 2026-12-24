@@ -289,11 +289,12 @@
   // 放在页面里、不放 Shadow DOM：X 的单键快捷键（J、K、L……）看焦点在不在输入框里，藏进 Shadow DOM 它就认不出来，打字会触发
   function chatBox(art, btn, c) {
     const box = showBox(art, `<div class="xls-secs"></div><div class="xls-err" role="status" style="color:rgb(244,33,46);font-size:13px;margin-top:8px" hidden></div>
-      <div class="xls-ask" style="display:none;align-items:flex-end;gap:8px;margin-top:12px;padding:5px 5px 5px 14px;border:1px solid rgba(113,118,123,.45);border-radius:20px">
+      <div class="xls-ask" style="display:none;align-items:flex-end;margin-top:12px;padding:5px 5px 5px 14px;gap:4px;border:1px solid rgba(113,118,123,.45);border-radius:20px">
         <textarea rows="1" maxlength="4000" style="all:unset;flex:1;min-width:0;box-sizing:border-box;height:28px;max-height:160px;padding:3px 0;overflow-y:auto;font:15px/22px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;cursor:text"></textarea>
+        <button type="button" class="xls-og" title="${T('换回改之前的', 'Go back to what you wrote')}" style="all:unset;flex:none;height:28px;min-width:28px;box-sizing:border-box;padding:0 5px;border-radius:14px;text-align:center;font:600 14px/28px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;cursor:pointer;color:rgb(113,118,123);display:none">${T('原', 'Undo')}</button><button type="button" class="xls-fix" title="${T('把问题改清楚：改错别字、去口头禅，不会发出去', 'Make the question clearer: fix typos and drop filler words. It won’t be sent')}" style="all:unset;flex:none;height:28px;min-width:28px;box-sizing:border-box;padding:0 5px;border-radius:14px;text-align:center;font:600 14px/28px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;cursor:pointer;color:rgb(29,155,240)">${T('改', 'Fix')}</button>
         <button type="button" class="xls-send" style="all:unset;flex:none;width:28px;height:28px;border-radius:50%;background:rgb(29,155,240);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer"></button></div>`);
     const $ = (q) => box.querySelector(q);
-    const list = $('.xls-secs'), row = $('.xls-ask'), input = $('textarea'), send = $('.xls-send'), errEl = $('.xls-err');
+    const list = $('.xls-secs'), row = $('.xls-ask'), input = $('textarea'), send = $('.xls-send'), fix = $('.xls-fix'), og = $('.xls-og'), errEl = $('.xls-err');
     // 在框里打字、粘贴，别让 X 当成对帖子的操作（回车会打开帖子）
     ['keydown', 'keypress', 'keyup', 'paste', 'copy', 'cut', 'pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach((t) => box.addEventListener(t, stop));
     const secs = [];
@@ -328,7 +329,7 @@
       return sec;
     }
     const answerHtml = (t) => md(t.a) + (t.stopped ? noteHtml(T('（停在这里了）', '(stopped here)')) : '') + (t.via && t.via !== c.an?.via ? `<div style="${GREY};margin-top:4px">${esc(t.via)}</div>` : '');
-    const fail = (t) => { errEl.textContent = t; errEl.hidden = !t; };
+    const fail = (t, plain) => { errEl.textContent = t; errEl.hidden = !t; errEl.style.color = plain ? 'rgb(113,118,123)' : 'rgb(244,33,46)'; };
     const size = () => { input.style.height = '28px'; input.style.height = Math.min(160, Math.max(28, input.scrollHeight)) + 'px'; };
     function sync() {
       const busy = running.has(art), can = busy || !!input.value.trim();
@@ -337,6 +338,9 @@
       send.setAttribute('aria-label', send.title);
       send.setAttribute('aria-disabled', String(!can));
       send.style.opacity = can ? '1' : '.4';
+      fix.style.opacity = input.value.trim() ? '1' : '.4';
+      const e = c.an?.edit; // 「原」只在框里还是改好的那版时出现：又动过字就收起来，免得点了丢掉新改的
+      og.style.display = e && e.to === input.value ? '' : 'none';
       btn.classList.toggle('busy', busy);
     }
     const setText = (v) => { input.value = v; if (c.an) c.an.draft = v; size(); sync(); };
@@ -381,6 +385,32 @@
       setText('');
       bringUp(sec.el);
     }
+    // 「改」：把问题理顺，换进框里，不发出去
+    let fixing = false;
+    async function polish() {
+      const from = input.value, an = c.an;
+      if (fixing || !an) return;
+      if (!from.trim()) { fail(T('先写点东西，再点「改」', 'Write something first, then click “Fix”'), true); return; }
+      if (!XLS.alive()) { fail(GONE()); return; }
+      fail(''); fixing = true;
+      const blink = fix.animate([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], { duration: 1000, iterations: Infinity });
+      try {
+        const last = an.turns[an.turns.length - 1];
+        const r = await XLS.bg('x.askEdit', { text: from, post: an.ctx.text, last: last ? `问：${last.q}\n答：${last.a}` : an.text });
+        if (!r) throw new Error(GONE());
+        if (!input.isConnected || !input.value.trim()) return; // 已经发出去或关掉了
+        if (input.value !== from) { fail(T('改的时候你又动了字，没有替换。再点一次「改」', 'You changed the text while it was working, so nothing was replaced. Click “Fix” again'), true); return; }
+        const via = r.switched ? T('首选的线路没成功，这次用的是 ', 'Your first choice didn’t work, so this came from ') + r.via : '';
+        if (r.text === from.trim()) { fail([T('已经很清楚了，没有要改的', 'This is already clear, nothing to change'), via].filter(Boolean).join(T('。', '. ')), true); return; }
+        const prev = an.edit; // 连着改两次：「原」换回最早那版
+        if (!putText(input, r.text)) { fail(T('没能写进输入框，再试一次', 'Couldn’t write to the text box, try again')); return; }
+        an.edit = { from: prev && prev.to === from ? prev.from : from, to: r.text };
+        sync();
+        if (via) fail(via, true);
+      } catch (e) { if (input.isConnected) fail(T('没改成：', 'Couldn’t do it: ') + (e.message || e)); } finally { fixing = false; blink.cancel(); }
+    }
+    fix.addEventListener('click', (e) => { if (e.isTrusted) polish(); });
+    og.addEventListener('click', (e) => { const x = c.an?.edit; if (e.isTrusted && x && x.to === input.value) { putText(input, x.from); fail(''); } });
     input.addEventListener('input', () => { if (c.an) c.an.draft = input.value; size(); sync(); });
     // 回车发送，Shift+回车换行；输入法正在选字时的回车不算
     input.addEventListener('keydown', (e) => {
@@ -391,7 +421,7 @@
     input.addEventListener('focus', () => { row.style.borderColor = 'rgb(29,155,240)'; });
     input.addEventListener('blur', () => { row.style.borderColor = 'rgba(113,118,123,.45)'; });
     row.addEventListener('mousedown', (e) => { if (e.target === row) { e.preventDefault(); input.focus(); } });
-    send.addEventListener('mousedown', (e) => e.preventDefault()); // 点发送不丢输入框的光标
+    for (const b of [send, fix, og]) b.addEventListener('mousedown', (e) => e.preventDefault()); // 点按钮不丢输入框的光标
     send.addEventListener('click', (e) => { if (!e.isTrusted) return; if (running.has(art)) stopRun(art); else ask(); });
     return { box, section, openAsk, answerHtml, sync };
   }

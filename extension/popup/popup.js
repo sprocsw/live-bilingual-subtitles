@@ -65,6 +65,7 @@ $('#mode').addEventListener('keydown', (e) => {
   const b = all[(i + step + all.length) % all.length]; b.focus(); b.click();
 });
 $('#openAll').addEventListener('click', () => openSettings('keys'));
+$('#newModel').addEventListener('click', () => openSettings('x'));
 $('#toKeys').addEventListener('click', () => openSettings('keys'));
 document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => openSettings(b.dataset.go)));
 
@@ -73,5 +74,8 @@ document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click'
   await XLS.bg('keys.import').catch(() => 0); // AI 刚往 keys.local.json 里写了 Key：打开小窗就生效
   if (!tabId) tabId = (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id;
   paintSettings(await XLS.loadSettings());
+  const asks = (await chrome.storage.local.get('modelUp')).modelUp?.ask?.length || 0; // 有更贵的新模型等用户定
+  $('#newModel').hidden = !asks;
+  $('#newModel').textContent = T(`有 ${asks} 个新模型要你定换不换 ›`, `${asks} new model${asks === 1 ? '' : 's'} to decide on ›`);
   await paintPage();
 })();
