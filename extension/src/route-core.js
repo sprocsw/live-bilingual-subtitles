@@ -179,7 +179,7 @@
   // 这几家默认会先思考再回答，翻译用不着：关掉，快很多。别家不认这个参数，不带
   R.compatExtra = (base) => (/\b(deepseek\.com|bigmodel\.cn|volces\.com)\b/.test(base || '') ? { thinking: { type: 'disabled' } } : {});
 
-  // ---- X 帖子「翻」「析」「改」用哪家、哪个模型、多强的推理 ----
+  // ---- X 帖子「翻」「问」「改」用哪家、哪个模型、多强的推理 ----
   // 各家的模型、强度分开记，切过去再切回来还是原来选的。强度空 = 不传，用模型默认
   // suf：存在设置里的键名后缀，例如 xEdit + Openai + Model。cpa = 本机 CLIProxyAPI（ChatGPT / SuperGrok 订阅）
   R.CPA_BASE = 'http://127.0.0.1:8317/v1';
@@ -195,7 +195,7 @@
   const X_ORDER = ['claude', 'cpa', 'openai', 'gemini', 'qwen', 'compat'];
   table(() => { R.X_FEATS = {
     xTranslate: { name: T('翻', 'Translate'), claude: ['claude-sonnet-5-5', 'low'], openai: ['gpt-6-luna', 'none'], gemini: ['gemini-3.5-flash-lite', 'low'], qwen: ['qwen3.8-flash', ''], compat: ['', ''], cpa: ['gpt-6.2-sol', 'low'] },
-    xAnalyze: { name: T('析', 'Explain'), claude: ['claude-sonnet-5-5', 'medium'], openai: ['gpt-6-luna', 'medium'], gemini: ['gemini-3.8-flash', 'medium'], qwen: ['qwen3.8-flash', ''], compat: ['', ''], cpa: ['gpt-6.3-astra', 'medium'] },
+    xAnalyze: { name: T('问', 'Ask'), claude: ['claude-sonnet-5-5', 'medium'], openai: ['gpt-6-luna', 'medium'], gemini: ['gemini-3.8-flash', 'medium'], qwen: ['qwen3.8-flash', ''], compat: ['', ''], cpa: ['gpt-6.3-astra', 'medium'] },
     xEdit: { name: T('改', 'Fix'), claude: ['claude-sonnet-5-5', 'low'], openai: ['gpt-6-luna', 'low'], gemini: ['gemini-3.8-flash', 'low'], qwen: ['qwen3.8-flash', ''], compat: ['', ''], cpa: ['gpt-6.3-astra', 'low'] },
   }; });
   // 不认识的 via（旧设置的 auto / relay22）都当 Claude

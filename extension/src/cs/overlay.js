@@ -142,8 +142,16 @@
   // 字幕层挂在哪：从视频往上，第一个"把视频整个包住"的元素（YouTube 视频的父节点高度是 0，不能直接用）
   // 视频已经被网页移走（X 的时间线划走后会删掉 <video>）时返回 null
   function pickContainer(video) {
-    if (!video.isConnected || !video.parentElement) return null;
+    if (!video.isConnected) return null;
     const vr = video.getBoundingClientRect();
+    // 藏在 Shadow DOM 里的播放器（BBC）：外壳一层套一层，视频可能直接贴在外壳里、没有父元素，控制栏、广告又在别的外壳里盖在上面。
+    // 挂到最外面那层、大小和视频差不多的外壳里，才不会被盖住
+    let shell = null;
+    for (let r = video.getRootNode(); r instanceof ShadowRoot; r = r.host.getRootNode()) {
+      const h = r.host.getBoundingClientRect();
+      if (h.width >= vr.width - 2 && h.height >= vr.height - 2 && h.width <= vr.width * 1.2 && h.height <= vr.height * 1.2 + 120) shell = r;
+    }
+    if (shell || !video.parentElement) return shell || video.parentNode;
     let el = video.parentElement;
     for (let i = 0; i < 4 && el && el !== document.body; i++, el = el.parentElement) {
       const r = el.getBoundingClientRect();
@@ -287,7 +295,7 @@
     // 字幕层对齐视频；字号随视频大小变化
     _layout() {
       const v = this.video;
-      if (this.host.parentElement !== this.container || !this.container.isConnected) {
+      if (this.host.parentNode !== this.container || !this.container.isConnected) {
         const c = pickContainer(v);
         if (!c) return; // 视频已经不在页面上了（content.js 稍后会把它拆掉）
         this.container = c;

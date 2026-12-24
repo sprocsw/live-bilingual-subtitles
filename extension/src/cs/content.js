@@ -61,6 +61,34 @@
     return { key: 'bili:' + m[1] + '?p=' + p, title: document.title.replace(/_哔哩哔哩.*$/, '').slice(0, 100), url: location.origin + location.pathname + '?p=' + p, persist: true };
   }
 
+  // 页面上所有的 <video>。有的网站（BBC）把播放器藏在自定义元素的 Shadow DOM 里，普通的查找看不到，要一层层找进去。
+  // 逐个元素看一遍比较费事：X、YouTube、B 站用不着；别的网站最多 1.5 秒看一次，找到过的外壳记下来
+  const DEEP = !IS_X && !IS_YT && !IS_BILI;
+  const roots = new Set();
+  let deepAt = -1e9, deepT = 0;
+  function findRoots(from) {
+    for (const el of from.querySelectorAll('*')) {
+      const r = el.shadowRoot;
+      if (!r || roots.has(r) || /^xls-/i.test(el.tagName)) continue;
+      roots.add(r);
+      mo.observe(r, { childList: true, subtree: true }); // 外壳里面的变化，外面的观察器收不到
+      findRoots(r);
+    }
+  }
+  function allVideos() {
+    if (DEEP) {
+      const now = performance.now();
+      if (now - deepAt > 1500) {
+        deepAt = now;
+        for (const r of roots) if (!r.host.isConnected) roots.delete(r);
+        findRoots(document);
+        for (const r of roots) findRoots(r);
+      } else if (!deepT) deepT = setTimeout(() => { deepT = 0; if (XLS.alive()) scan(); }, 1600);
+    }
+    return [...document.querySelectorAll('video'), ...[...roots].flatMap((r) => [...r.querySelectorAll('video')])];
+  }
+  const tmpKeys = new WeakMap(); // 认不出的视频：video → { src, key }。片源没换就一直用同一个编号
+
   function videoInfo(video) {
     const site = IS_X ? xInfo(video) : IS_YT ? ytInfo(video) : IS_BILI ? biliInfo(video) : null;
     if (site) return site;
@@ -68,12 +96,14 @@
     // 视频有固定地址：用地址当编号
     if (video.currentSrc && !/^(blob|data|mediastream):/.test(video.currentSrc)) return { key: 'u:' + video.currentSrc.split('#')[0], title, url: location.href, persist: true };
     // 页面上只有这一个视频：用"页面地址 + 时长"当编号（时长不同就是不同的视频）
-    const big = [...document.querySelectorAll('video')].filter((v) => v.getBoundingClientRect().width >= 160);
+    const big = allVideos().filter((v) => v.getBoundingClientRect().width >= 160);
     if (big.length === 1 && big[0] === video && isFinite(video.duration) && video.duration > 0) {
       return { key: 'p:' + location.origin + location.pathname + location.search + '|' + Math.round(video.duration), title, url: location.href, persist: true };
     }
     // 认不出是哪个视频：只在这次会话里缓存，不存盘，免得张冠李戴
-    return { key: 'tmp:' + Math.random().toString(36).slice(2), title, url: location.href, persist: false };
+    let tmp = tmpKeys.get(video);
+    if (!tmp || tmp.src !== video.currentSrc) tmpKeys.set(video, tmp = { src: video.currentSrc, key: 'tmp:' + Math.random().toString(36).slice(2) });
+    return { key: tmp.key, title, url: location.href, persist: false };
   }
 
   async function stopEntry(entry, video) {
@@ -158,7 +188,9 @@
     if (!entry) return;
     if (entry.session || entry.starting) { lastClick = null; entry.checking = null; return stopEntry(entry, video); }
     if (entry.checking) return; // 正在检查自带字幕：连点不重复开始
-    const info = videoInfo(video);
+    const info = videoInfo(video), src = video.currentSrc;
+    // 还是不是点的时候那个视频。能往回拖的直播时长一直在变，用"页面 + 时长"当的编号也跟着变：看片源换没换
+    const same = () => { const k = videoInfo(video).key; return k === info.key || (/^(p|tmp):/.test(info.key) && /^(p|tmp):/.test(k) && video.currentSrc === src); };
     // 视频自带字幕：先提示用户用自带的（不花钱、和画面同步）；已经翻过一部分的视频不拦，接着用
     // 30 秒内对同一个视频再点一次 = 坚持要翻
     if (!(entry.ccAt && entry.ccKey === info.key && performance.now() - entry.ccAt < CC_CONFIRM_MS)) {
@@ -174,7 +206,7 @@
           if (rec && rec.covered && rec.covered.length) hint = null;
         }
       } catch (e) { hint = null; }
-      const stale = entry.checking !== token || lastClick !== token || entry.session || entry.starting || !video.isConnected || attached.get(video) !== entry || videoInfo(video).key !== info.key;
+      const stale = entry.checking !== token || lastClick !== token || entry.session || entry.starting || !video.isConnected || attached.get(video) !== entry || !same();
       if (entry.checking === token) entry.checking = null;
       if (stale) return;
       if (hint) { entry.ccAt = performance.now(); entry.ccKey = info.key; entry.overlay.message(hint, 12000); return; }
@@ -224,7 +256,7 @@
   }
 
   function attach(video) {
-    if (attached.has(video) || !video.parentElement) return;
+    if (attached.has(video) || !video.parentNode) return;
     const r = video.getBoundingClientRect();
     if (r.width && r.width < 160) return; // 太小的（头像动图等）不加
     if (IS_X && /tweet_video_thumb/.test(video.poster || '')) return; // X 的 GIF 动图没有声音，不加
@@ -249,7 +281,7 @@
       e.overlay.destroy();
       attached.delete(v);
     }
-    document.querySelectorAll('video').forEach((v) => {
+    allVideos().forEach((v) => {
       attach(v);
       const e = attached.get(v);
       if (e) e.overlay.placeButton(); // X 的控制栏是后画出来的，也可能重画
@@ -262,6 +294,7 @@
     const now = performance.now();
     if (now - hoverT < 80) return;
     hoverT = now;
+    if (DEEP && now - deepAt > 3000 && XLS.alive()) scan();
     for (const [v, ent] of attached) {
       const r = v.getBoundingClientRect();
       ent.overlay.setHover(e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
@@ -281,6 +314,9 @@
   });
   mo.observe(document.documentElement, { childList: true, subtree: true });
   scan();
+  // 往元素上加 Shadow DOM 不会触发上面的观察器：打开页面后的头 30 秒每 2 秒看一次，之后鼠标动了再看（见下面 mousemove）
+  let peeks = 0;
+  const peekT = DEEP && setInterval(() => { if (++peeks > 15 || !XLS.alive()) clearInterval(peekT); else if (!document.hidden) scan(); }, 2000);
 
   // 扩展被重载或更新了：这个页面里的旧脚本停掉翻译、拆掉按钮和字幕层，不再干活（刷新页面后新版本接手）
   XLS.onDead(() => {
@@ -348,9 +384,7 @@
   chrome.storage.onChanged.addListener((ch) => {
     if (!ch.settings || !XLS.alive()) return;
     XLS.loadSettings().then((s) => {
-      document.querySelectorAll('video').forEach((v) => {
-        const e = attached.get(v);
-        if (!e) return;
+      attached.forEach((e) => {
         e.overlay.applySettings(s);
         if (e.session) { e.session.pres.mode = s.subtitleMode || 'both'; e.session.pres.waitMs = (s.liveTgtWait ?? 0) * 1000; }
       });

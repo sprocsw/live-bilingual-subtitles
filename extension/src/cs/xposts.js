@@ -3,7 +3,7 @@
 //  复制图标：点了把整条帖子（作者、时间、链接、全文、译文、引用、图片视频地址、互动数）复制成纯文本，不花钱
 //  下载箭头：帖子（连引用帖）里有图或视频时才出现，点一下全部下载，图片取原图、视频取最高清，不花钱；存好了变成绿色对号。
 //    点开大图、视频的界面里，底下那一排最右边也有，只下正在看的这一个
-//  「析」点了让模型分析这条帖子：背景、要点、立场、要注意的地方。分析下面有输入框，可以接着问；问新的一句时前面的收起来，点标题再展开
+//  「问」点一下让模型分析这条帖子：背景、要点、立场、要注意的地方；按住半秒弹出输入框，只答你问的（2026-12-25 前叫「析」）。分析下面有输入框，可以接着问；问新的一句时前面的收起来，点标题再展开
 //  「改」在回复框、发帖框的「回复」「发帖」按钮左边：把口述的草稿改顺，直接换进框里；点「原」换回原文。不会替用户发出去
 //  「英」在「改」右边：改顺后写成英文（设置里可换成别的语言，或不显示）
 // 线路（Claude API / 本机 CPA）、模型、推理强度在设置页选；选的那条不行就换另一条
@@ -27,6 +27,7 @@
   button.got, button.got:hover { color: rgb(0,186,124); }
   button.got:hover { background: rgba(0,186,124,.12); }
   button.busy { animation: blink 1s infinite; }
+  button.hold { color: rgb(29,155,240); background: rgba(29,155,240,.28); transform: scale(1.18); transition: transform .4s, background .4s; }
   button[hidden] { display: none; }
   @keyframes blink { 50% { opacity: .35; } }`;
 
@@ -214,7 +215,7 @@
     btn.classList.add('on');
   }
 
-  // ---------- 「析」 ----------
+  // ---------- 「问」 ----------
   function anchorFor(art) {
     // 底下那排回复、转发、点赞：新版认点赞按钮所在的那一排
     const like = [...art.querySelectorAll('[data-engagement-action="like"]')].find((b) => b.closest('article') === art);
@@ -346,8 +347,8 @@
     const setText = (v) => { input.value = v; if (c.an) c.an.draft = v; size(); sync(); };
     function openAsk() {
       row.style.display = 'flex';
-      input.placeholder = c.an.turns.length ? T('继续问…', 'Ask something else…') : T('接着问…', 'Ask a follow-up…');
-      input.setAttribute('aria-label', T('接着这条分析提问', 'Ask a follow-up about this post'));
+      input.placeholder = c.an.turns.length ? T('继续问…', 'Ask something else…') : c.an.text ? T('接着问…', 'Ask a follow-up…') : T('想问这条帖子什么？', 'What do you want to know about this post?');
+      input.setAttribute('aria-label', c.an.text ? T('接着这条分析提问', 'Ask a follow-up about this post') : T('就这条帖子提问', 'Ask about this post'));
       setText(c.an.draft || '');
     }
     // 前面的收起来以后页面会变短：新问题跑到屏幕外面，或太靠下、回答要往下翻才看得到，就挪到上面三分之一处
@@ -375,10 +376,10 @@
         secs.forEach((x, i) => x.fold(was[i]));
         setText([q, input.value.trim()].filter(Boolean).join('\n'));
       };
-      const ok = stream(art, box, { ask: q, ctx: an.ctx, an: an.text, turns: an.turns.map((t) => ({ q: t.q, a: t.a })), langName: targetName() }, {
+      const ok = stream(art, box, { ask: q, an: an.text, ...(an.ctx ? { ctx: an.ctx } : postMsg(art)), turns: an.turns.map((t) => ({ q: t.q, a: t.a })), langName: targetName() }, {
         text: (t, via, note) => sec.html(noteHtml(note) + (t ? md(t) : noteHtml(T('正在想…', 'Thinking…')))),
-        done: (m) => keep({ a: m.text, via: m.via }),
-        stop: (t, via) => { if (t.trim()) keep({ a: t.trim(), via, stopped: true }); else undo(); if (!box.isConnected) btn.classList.remove('on'); }, // 框没了（关掉，或 X 重画了帖子）：再点「析」还在
+        done: (m) => { if (m.ctx) an.ctx = m.ctx; keep({ a: m.text, via: m.via }); },
+        stop: (t, via) => { if (t.trim()) keep({ a: t.trim(), via, stopped: true }); else undo(); if (!box.isConnected) btn.classList.remove('on'); }, // 框没了（关掉，或 X 重画了帖子）：再点「问」还在
         fail: (e) => { undo(); fail(e ? T('没答成：', 'Couldn’t answer: ') + e : XLS.alive() ? T('中断了，再发一次试试', 'Interrupted. Send it again') : GONE()); },
       });
       if (!ok) { undo(); fail(GONE()); return; }
@@ -396,7 +397,7 @@
       const blink = fix.animate([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], { duration: 1000, iterations: Infinity });
       try {
         const last = an.turns[an.turns.length - 1];
-        const r = await XLS.bg('x.askEdit', { text: from, post: an.ctx.text, last: last ? `问：${last.q}\n答：${last.a}` : an.text });
+        const r = await XLS.bg('x.askEdit', { text: from, post: an.ctx?.text || readPost(art).text || '', last: last ? `问：${last.q}\n答：${last.a}` : an.text });
         if (!r) throw new Error(GONE());
         if (!input.isConnected || !input.value.trim()) return; // 已经发出去或关掉了
         if (input.value !== from) { fail(T('改的时候你又动了字，没有替换。再点一次「改」', 'You changed the text while it was working, so nothing was replaced. Click “Fix” again'), true); return; }
@@ -423,37 +424,67 @@
     row.addEventListener('mousedown', (e) => { if (e.target === row) { e.preventDefault(); input.focus(); } });
     for (const b of [send, fix, og]) b.addEventListener('mousedown', (e) => e.preventDefault()); // 点按钮不丢输入框的光标
     send.addEventListener('click', (e) => { if (!e.isTrusted) return; if (running.has(art)) stopRun(art); else ask(); });
-    return { box, section, openAsk, answerHtml, sync };
+    return { box, input, section, openAsk, answerHtml, sync };
   }
   const anTitle = (via, more = '') => T(`帖子分析 · ${via}${more}`, `Post explained · ${via}${more}`);
-  function analyze(art, btn) {
-    const old = art.querySelector('.xls-an');
-    if (old || running.has(art)) { stopRun(art); old?.remove(); btn.classList.remove('on', 'busy'); return; }
+  const postMsg = (art) => ({ post: { ...readPost(art), parent: parentPost(art) }, id: postId(art) });
+  function cacheOf(art) {
     const key = (postId(art) || '') + '|' + settings.targetLang;
     const c = cache.get(key) || { tr: new Map() };
     cache.set(key, c);
-    if (!c.an && !XLS.alive()) return;
+    return c;
+  }
+  const oldTurns = (ui, c) => { for (const t of c.an.turns) { const s = ui.section(t); s.title(t.q); s.html(ui.answerHtml(t)); } };
+  // 按住「问」：不分析，直接出输入框，只答用户问的。c.an.text 是空的就表示这条还没分析过
+  function askPost(art, btn) {
+    if (running.has(art)) return; // 正在写：不打断
+    let input = art.querySelector('.xls-an textarea');
+    if (!input) {
+      if (!XLS.alive()) return;
+      const c = cacheOf(art);
+      c.an ||= { text: '', via: '', ctx: null, turns: [] };
+      const ui = chatBox(art, btn, c);
+      if (c.an.text) { const top = ui.section(c.an, true); top.title(anTitle(c.an.via)); top.html(md(c.an.text)); } else {
+        const head = document.createElement('div');
+        head.style.cssText = 'display:flex;justify-content:space-between;' + GREY;
+        head.innerHTML = `<span>${T('问这条帖子', 'Ask about this post')}</span><span class="xls-x" title="${T('关掉', 'Close')}" style="cursor:pointer">✕</span>`;
+        ui.box.prepend(head);
+      }
+      oldTurns(ui, c);
+      ui.openAsk();
+      btn.classList.add('on');
+      input = ui.input;
+    }
+    input.focus({ preventScroll: true });
+    input.scrollIntoView({ block: 'nearest' });
+  }
+  function analyze(art, btn) {
+    const old = art.querySelector('.xls-an');
+    if (old || running.has(art)) { stopRun(art); old?.remove(); btn.classList.remove('on', 'busy'); return; }
+    const c = cacheOf(art), was = c.an;
+    if (!was?.text && !XLS.alive()) return;
     const ui = chatBox(art, btn, c);
     btn.classList.add('on');
-    if (c.an) { // 分析过：连同问过的一起放回来
-      const top = ui.section(c.an, true);
-      top.title(anTitle(c.an.via)); top.html(md(c.an.text));
-      for (const t of c.an.turns) { const s = ui.section(t); s.title(t.q); s.html(ui.answerHtml(t)); }
+    if (was?.text) { // 分析过：连同问过的一起放回来
+      const top = ui.section(was, true);
+      top.title(anTitle(was.via)); top.html(md(was.text));
+      oldTurns(ui, c);
       ui.openAsk();
       return;
     }
     const rec = {}, top = ui.section(rec, true);
     top.title(anTitle(T('分析中…', 'Working on it…')));
+    if (was) { for (const t of was.turns) t.hide = true; oldTurns(ui, c); } // 只问过、没分析过：问过的收在下面
     const drop = () => { ui.box.remove(); btn.classList.remove('on', 'busy'); };
-    const ok = stream(art, ui.box, { post: { ...readPost(art), parent: parentPost(art) }, id: postId(art), langName: targetName() }, {
+    const ok = stream(art, ui.box, { ...postMsg(art), langName: targetName() }, {
       text: (t, via, note) => { top.title(anTitle(via || T('分析中…', 'Working on it…'), T(' · 生成中…', ' · writing…'))); top.html(noteHtml(note) + md(t)); },
       done: (m) => {
-        c.an = Object.assign(rec, { text: m.text, via: m.via, ctx: m.ctx, turns: [] });
+        c.an = Object.assign(rec, { turns: [], ...c.an, text: m.text, via: m.via, ctx: m.ctx, hide: rec.hide });
         top.title(anTitle(m.via)); top.html(md(m.text));
         ui.openAsk();
       },
       stop: drop,
-      fail: (e) => { drop(); if (e) showNote(art, T('分析失败：', 'Couldn’t explain this post: ') + e); else if (XLS.alive()) showNote(art, T('分析中断了，再点一次「析」试试', 'Interrupted. Click “Explain” again')); },
+      fail: (e) => { drop(); if (e) showNote(art, T('分析失败：', 'Couldn’t explain this post: ') + e); else if (XLS.alive()) showNote(art, T('分析中断了，再点一次「问」试试', 'Interrupted. Click “Ask” again')); },
     });
     if (!ok) { drop(); return; }
     ui.sync();
@@ -463,9 +494,29 @@
   const ICON = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const COPY = ICON('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>');
   const DONE = ICON('<path d="M5 13l4 4L19 7"/>');
-  // 英文界面里「翻」「析」没有对应的单字，用图标
+  // 英文界面里「翻」「问」没有对应的单字，用图标
   const TRANSLATE = ICON('<path d="M4 5h9"/><path d="M8.5 3v2"/><path d="M11.5 5c-.8 3.8-3.5 6.8-7 8.5"/><path d="M6 8.5c1 2 2.8 3.8 5 4.8"/><path d="M12.5 20.5l4-10 4 10"/><path d="M14 17h5"/>');
-  const EXPLAIN = ICON('<path d="M9.5 18h5"/><path d="M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/>');
+  const ASK = ICON('<path d="M20.5 11.5a8 8 0 0 1-8 8c-1.3 0-2.5-.3-3.6-.8L4 20l1.4-4.5A8 8 0 1 1 20.5 11.5z"/><path d="M10.2 9.3a2.4 2.4 0 0 1 4.6.9c0 1.6-2.3 1.9-2.3 3.2"/><path d="M12.5 16v.01"/>');
+  // 「问」：点一下是分析；按住不放 HOLD 毫秒是提问
+  const HOLD = 450;
+  function holdToAsk(btn, art) {
+    let t = 0;
+    const off = () => { clearTimeout(t); t = 0; btn.classList.remove('hold'); };
+    btn.addEventListener('pointerdown', (e) => {
+      if (!e.isTrusted || e.button) return;
+      off();
+      btn.classList.add('hold');
+      t = setTimeout(() => {
+        off();
+        // 框一出来按钮就被挤到下面去了，松手时鼠标落在别处：浏览器会把这次点击算到整条帖子头上（X 会打开帖子页），拦掉
+        const eat = (ev) => { ev.preventDefault(); ev.stopImmediatePropagation(); };
+        const up = () => { removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true); setTimeout(() => removeEventListener('click', eat, true), 60); };
+        addEventListener('click', eat, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
+        askPost(art, btn);
+      }, HOLD);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) => btn.addEventListener(n, off));
+  }
   const COPY_TIP = () => T('复制这条帖子（作者、时间、链接、全文、引用、图片和视频地址）', 'Copy this post (author, time, link, full text, quoted post, image and video links)');
   async function copyPost(art, btn) {
     if (btn.classList.contains('busy')) return;
@@ -713,7 +764,7 @@
       host = document.createElement('xls-xbtns');
       const sr = host.attachShadow({ mode: 'open' });
       host.dataset.gen = GEN;
-      sr.innerHTML = T(`<style>${CSS}</style><button class="tl" type="button" title="翻译这条帖子">翻</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="复制这条帖子">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="分析这条帖子（背景、要点、立场、要注意的地方），看完可以接着问">析</button>`, `<style>${CSS}</style><button class="tl" type="button" title="Translate this post" aria-label="Translate this post">${TRANSLATE}</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="Copy this post">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="Explain this post (background, key points, stance, what to watch out for), then ask follow-ups" aria-label="Explain this post">${EXPLAIN}</button>`);
+      sr.innerHTML = T(`<style>${CSS}</style><button class="tl" type="button" title="翻译这条帖子">翻</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="复制这条帖子">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="点一下：分析这条帖子（背景、要点、立场、要注意的地方）\n按住：问你自己想问的">问</button>`, `<style>${CSS}</style><button class="tl" type="button" title="Translate this post" aria-label="Translate this post">${TRANSLATE}</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="Copy this post">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="Click: explain this post (background, key points, stance, what to watch out for)\nHold: ask your own question" aria-label="Ask about this post">${ASK}</button>`);
       const tl = sr.querySelector('.tl'), an = sr.querySelector('.an'), cp = sr.querySelector('.cp');
       // 只认真实的鼠标点击（要花钱）；不让点击穿透到帖子（会打开帖子页）
       tl.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) toggleTl(art, tl); });
@@ -722,6 +773,7 @@
       dl.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) downloadPost(art, dl); });
       dl.addEventListener('pointerenter', () => { const id = postId(art); if (id && XLS.alive()) XLS.bg('x.media', { post: {}, id }).catch(() => {}); }); // 鼠标移上来就先去取地址
       an.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) analyze(art, an); });
+      holdToAsk(an, art);
       ['pointerdown', 'mousedown', 'mouseup', 'pointerup'].forEach((t) => host.addEventListener(t, stop));
     }
     host.toggleAttribute('data-line', !!line);

@@ -176,7 +176,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   importLocalKeys().catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => { importLocalKeys().catch(() => {}); });
-// 插件装好或重载后，已经打开的 X 页面里旧脚本失效了：把「翻」「析」「改」的脚本补进去，不用刷新页面
+// 插件装好或重载后，已经打开的 X 页面里旧脚本失效了：把「翻」「问」「改」的脚本补进去，不用刷新页面
 // （视频字幕那部分不补：要刷新页面才接手，见 e2e-reload）
 async function reinjectX() {
   const tabs = await chrome.tabs.query({ url: ['https://x.com/*', 'https://*.x.com/*', 'https://twitter.com/*', 'https://*.twitter.com/*', 'http://localhost/xmock*'] }).catch(() => []);
@@ -678,12 +678,12 @@ async function hardSubs({ images, langName }) {
 }
 
 // ---------------- 消息 ----------------
-// ---------------- X 帖子：「翻」即时翻译、「析」帖子分析 ----------------
+// ---------------- X 帖子：「翻」即时翻译、「问」帖子分析和提问 ----------------
 // 用哪家、哪个模型、多强的推理在设置页选（route-core.js X_LINES / X_FEATS）；选的那家没 Key 或出错就换别家
 let X_NAMES = {};
 const xNames = () => { X_NAMES = Object.fromEntries(XLSRoute.X_LINES.map((l) => [l.id, l.name])); };
 xNames(); XLSI18N.onChange(xNames);
-const X_SETS = { tl: 'xTranslate', an: 'xAnalyze', ed: 'xEdit' }; // 翻、析、改 → 设置项的前缀
+const X_SETS = { tl: 'xTranslate', an: 'xAnalyze', ed: 'xEdit' }; // 翻、问、改 → 设置项的前缀
 // 设置里选的那家排第一，别的有 Key 的当备用；额度用完的（记 30 分钟）排到最后
 async function xRoutes(settings, which) {
   const { routeCool = {} } = await chrome.storage.local.get('routeCool');
@@ -864,7 +864,7 @@ async function xEdit({ text, context, to = '' }) {
   }
   return { text: out, via: r.via, switched: r.switched, len: xLen(out), was: xLen(draft), max, to, ref: ctx.ref };
 }
-// 「析」下面接着问时的「改」：参考是原帖和最近一段回答，用「改」选的那家模型
+// 「问」下面接着问时的「改」：参考是原帖和最近一段回答，用「改」选的那家模型
 async function xAskEdit({ text, post = '', last = '' }) {
   const draft = String(text || '').trim();
   if (!draft) throw new Error(T('输入框是空的', 'The box is empty'));
@@ -1022,7 +1022,7 @@ async function dlSettle(dlId, state) {
   if (over && state === 'complete') await markDone(job.marks);
 }
 chrome.downloads.onChanged.addListener((d) => { if (d.state) dlTurn(() => dlSettle(d.id, d.state.current)).catch(() => {}); });
-// 「析」带上它回复的那条：页面上认出来了就用页面的（上一楼被折叠就取全文）；
+// 「问」带上它回复的那条：页面上认出来了就用页面的（上一楼被折叠就取全文）；
 // 没认出来、而帖子自己几乎没内容（比如只回了个表情）时，用 FxTwitter 查它回复的是哪条，最多等 8 秒
 async function xParentFill(post, id) {
   const pa = post.parent;
@@ -1044,8 +1044,8 @@ async function xParentFill(post, id) {
   const t = up.created_timestamp ? new Date(up.created_timestamp * 1000).toISOString() : '';
   return { ...post, parent: { ...fxPost(up), rel: 'reply', time: t } };
 }
-// 「析」的提示词：折叠的帖子先取全文
-async function xAnalyzePrompt({ post, id, langName }) {
+// 「问」的提示词：折叠的帖子先取全文。点一下是整条分析；按住提问（direct）只给帖子内容，问题接在后面
+async function xAnalyzePrompt({ post, id, langName }, direct = false) {
   const q = post.quote;
   const qEmpty = q && !q.text && !q.images?.length;
   if ((post.truncated || q?.truncated || qEmpty) && /^\d+$/.test(id || '')) {
@@ -1059,19 +1059,26 @@ async function xAnalyzePrompt({ post, id, langName }) {
   }
   post = await xParentFill(post, id);
   const pics = xPics(post);
-  const prompt = `你是一位熟悉科技、政治、商业和网络文化的资深分析员。下面是一条 X（推特）帖子${[pics.urls.length ? '附图已附上' : '', post.parent ? '它是一条回复，先附上了它回复的那条' : ''].filter(Boolean).join('；').replace(/^(.+)$/, '（$1）')}。请用${langName}帮读者看懂它：\n` +
+  const lead = `你是一位熟悉科技、政治、商业和网络文化的资深分析员。下面是一条 X（推特）帖子${[pics.urls.length ? '附图已附上' : '', post.parent ? '它是一条回复，先附上了它回复的那条' : ''].filter(Boolean).join('；').replace(/^(.+)$/, '（$1）')}。`;
+  const prompt = direct ? `${lead}读者看了它，有问题要问你。\n\n` + xPostText({ ...post, pics: pics.note }) : `${lead}请用${langName}帮读者看懂它：\n` +
     `1. 一句话概括：这条帖子在说什么。\n2. 背景：涉及的人物、机构、事件和来龙去脉（你确定知道的才写；不确定的明确说"不确定"，不要编）。\n` +
     `3. 要点与立场：作者的核心观点、态度、潜台词；如果是回复或引用，说清楚对方说了什么（内容在图里就先把图里的话讲明白）、在回应谁、分歧在哪。\n4. 值得注意：可能的夸大、误导、遗漏或需要核实的说法；对读者有什么影响。\n` +
     `简洁、有信息量，总共不超过 400 字；用小标题和短列表，不要客套话。\n\n` + xPostText({ ...post, pics: pics.note });
   return { prompt, images: pics.urls, text: xPostText({ ...post, pics: '' }) };
 }
-// 「析」下面接着问：第一条还是分析时那份（帖子全文、引用、上一楼、图），后面接上分析和前面的问答，最后是新问题
+// 「问」下面接着问：第一条还是分析时那份（帖子全文、引用、上一楼、图），后面接上分析和前面的问答，最后是新问题
 const ASK_KEEP = 12; // 问答太多时只带最近这些轮（帖子和分析一直带着）
 const askMore = ({ an, turns = [], ask, langName }) => [
-  { role: 'assistant', content: an },
+  ...(an ? [{ role: 'assistant', content: an }] : []),
   ...turns.slice(-ASK_KEEP).flatMap((t) => [{ role: 'user', content: t.q }, { role: 'assistant', content: t.a }]),
-  { role: 'user', content: `${ask}\n\n（这是读者看完上面的内容接着问的。像聊天一样直接回答，不用写「结论」这类小标题，也不要重复已经讲过的；几句话能说清就只写几句话，内容确实多才分点，一般不超过 250 字。用提问的语言回答，看不出是哪种语言就用${langName}。帖子里没写、你也不确定的，明说不确定，不要编；你现在不能上网，问到你不知道的新消息就直说。读者在这里只能打字，不能发图片和文件。）` },
+  { role: 'user', content: `${ask}\n\n（这是读者看完上面的内容问的。像聊天一样直接回答，不用写「结论」这类小标题，也不要重复已经讲过的；几句话能说清就只写几句话，内容确实多才分点，一般不超过 250 字。用提问的语言回答，看不出是哪种语言就用${langName}。帖子里没写、你也不确定的，明说不确定，不要编；你现在不能上网，问到你不知道的新消息就直说。读者在这里只能打字，不能发图片和文件。）` },
 ];
+
+// 没分析过、按住「问」直接问的：帖子内容后面没有分析，第一个问题就并进第一条里（两条 user 挨着，有的接口不收）
+function askChat(msg, ctx) {
+  const more = askMore(msg);
+  return msg.an ? { prompt: ctx.prompt, more } : { prompt: `${ctx.prompt}\n\n读者的问题：${more[0].content}`, more: more.slice(1) };
+}
 
 // 流式回复（SSE）：一段一段读出 {event, data}
 async function* sseEvents(res, signal) {
@@ -1145,7 +1152,7 @@ const xVia = (r) => `${X_NAMES[r.id]} ${r.id === 'claude' ? r.model.replace(/^cl
 // 和 xRun 一样按顺序换家，但每家都边生成边回传：
 //   emit({type:'start', via})  开始用这一家（换家时前面出的字作废，页面清空重来）
 //   emit({type:'delta', text}) 新出的字
-// opts.more：第一条（带图）后面接着的对话，「析」下面接着问时用
+// opts.more：第一条（带图）后面接着的对话，「问」下面接着问时用
 async function xRunStream(which, prompt, images, opts, emit, signal) {
   const { settings } = await chrome.storage.local.get('settings');
   const routes = await xRoutes(settings || {}, which);
@@ -1301,7 +1308,7 @@ async function dubLabel({ vkey, clips }) {
 }
 const pinfo = (p) => (p ? { pg: p.g, page: p.age } : {});
 
-// 「析」走长连接，边生成边发给页面；页面关掉分析框（断开连接）就停止生成
+// 「问」走长连接，边生成边发给页面；页面关掉分析框（断开连接）就停止生成
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'xls-xanalyze') return;
   const ac = new AbortController();
@@ -1311,16 +1318,17 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener(async (msg) => {
     await XLSI18N.ready;
     try {
-      // 接着问：页面把分析时用的那份内容带回来，不用重新去读帖子（后台随时会被浏览器收掉，记在这边靠不住）
-      const { prompt, images, text } = msg.ask ? msg.ctx : await xAnalyzePrompt(msg);
-      const r = await xRunStream('an', prompt, images, { maxTokens: 3000, effort: 'medium', more: msg.ask ? askMore(msg) : [] }, send, ac.signal);
-      send({ type: 'done', ...r, ...(msg.ask ? {} : { ctx: { prompt, images, text } }) });
+      // 接着问：页面把上次用的那份帖子内容带回来，不用重新去读帖子（后台随时会被浏览器收掉，记在这边靠不住）
+      const ctx = msg.ask && msg.ctx ? msg.ctx : await xAnalyzePrompt(msg, !!msg.ask);
+      const { prompt, more } = msg.ask ? askChat(msg, ctx) : { prompt: ctx.prompt, more: [] };
+      const r = await xRunStream('an', prompt, ctx.images, { maxTokens: 3000, effort: 'medium', more }, send, ac.signal);
+      send({ type: 'done', ...r, ...(msg.ctx ? {} : { ctx }) });
     } catch (e) { send({ type: 'error', error: e.message || String(e) }); }
   });
 });
 
 // ---------------- 模型出新版：同系列、不涨价的自动换，涨价的提示（规则在 model-up.js）----------------
-// 只管 X 帖子的「翻」「析」「改」（「接着问」跟着「析」）。字幕、配音的模型不动：接口常跟着版本变，换错了字幕会断
+// 只管 X 帖子的「翻」「问」「改」（「接着问」跟着「问」）。字幕、配音的模型不动：接口常跟着版本变，换错了字幕会断
 // 每天最多查一次，用到 X 功能或打开设置页时顺便查。换之前先用新模型问一句，答得出来才换
 // 记在 modelUp：at 上次查的时间；log 换过的；ask 要问用户的；no 用户说不换的版本；hold 用户固定住、不自动换的系列（家|系列）
 const DAY = 864e5;

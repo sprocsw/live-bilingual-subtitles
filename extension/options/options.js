@@ -482,7 +482,7 @@ document.querySelectorAll('input[id^="key-"]').forEach((el) => el.addEventListen
 ['#fontSize', '#bottomOffset', '#subtitleMode', '#targetLang'].forEach((id) => { $(id).addEventListener('input', preview); $(id).addEventListener('change', preview); });
 
 
-// ---- X 帖子「翻」「析」「改」：哪家 → 模型 → 推理强度 ----
+// ---- X 帖子「翻」「问」「改」：哪家 → 模型 → 推理强度 ----
 // 模型列表按 Key 实时取（Claude 的 /v1/models 会说明每个模型支持哪几档强度），存在 modelLists 里，6 小时内不重取。只取用到的那几家
 const xSel = {}; // { xEdit: { via, claude: { model, effort }, openai: {…}, … }, … }
 const cpaBase = () => $('#cpaBase').value.trim().replace(/\/+$/, '') || XLSRoute.CPA_BASE;
@@ -747,8 +747,8 @@ async function renderStatus() {
   row(T('「同」中文配音', '“Dub”: translated voice'), k.qwen ? 'ok' : ln ? 'warn' : 'no', k.qwen ? T('能用', 'Ready') : ln ? T('只有直播能用', 'Live only') : T('不能用', 'Not available'), k.qwen ? T('点了才花钱', 'Only costs money when you click it') : ln ? T('回放视频要配音，得填千问', 'Dubbing recorded videos needs a Qwen key') : T('填千问', 'Add a Qwen key'), k.qwen ? 'adv' : 'keys');
   const xr = (f) => XLSRoute.xOrder(s, f).slice(0, 2).map(lineName).join(' → ');
   const x1 = xr('xAnalyze'), x2 = xr('xEdit');
-  if (!s.xPostTools) row(T('X 帖子「翻」「析」', 'X posts: translate and explain'), 'no', T('已关', 'Off'), T('帖子上不加按钮', 'No buttons on posts'), 'x');
-  else row(T('X 帖子「翻」「析」', 'X posts: translate and explain'), x1 ? 'ok' : 'warn', x1 ? T('能用', 'Ready') : T('缺 Key', 'Needs a key'), x1 || T('随便填一家', 'Add any provider'), x1 ? 'x' : 'keys');
+  if (!s.xPostTools) row(T('X 帖子「翻」「问」', 'X posts: translate and ask'), 'no', T('已关', 'Off'), T('帖子上不加按钮', 'No buttons on posts'), 'x');
+  else row(T('X 帖子「翻」「问」', 'X posts: translate and ask'), x1 ? 'ok' : 'warn', x1 ? T('能用', 'Ready') : T('缺 Key', 'Needs a key'), x1 || T('随便填一家', 'Add any provider'), x1 ? 'x' : 'keys');
   if (!s.xEditTool) row(T('X 写回复「改」「英」', 'X replies: “Fix” and “EN”'), 'no', T('已关', 'Off'), T('回复框里不加按钮', 'No buttons in the reply box'), 'x');
   else row(T('X 写回复「改」「英」', 'X replies: “Fix” and “EN”'), x2 ? 'ok' : 'warn', x2 ? T('能用', 'Ready') : T('缺 Key', 'Needs a key'), x2 || T('随便填一家', 'Add any provider'), x2 ? 'x' : 'keys');
   $('#status').innerHTML = rows.map((r) => `<div class="st"><span class="badge ${r.state}">${esc(r.badge)}</span><div><div class="lbl">${esc(r.name)}</div><div class="desc">${esc(r.desc)}</div></div><button class="go" type="button" data-go="${r.go}" title="${T('去设置', 'Open settings')}" aria-label="${T('去设置', 'Open settings: ')}${esc(r.name)}">›</button></div>`).join('');

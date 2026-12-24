@@ -53,7 +53,7 @@ export function xLen(text) {
 const CJK = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/g;
 const isWide = (t) => (t.match(CJK) || []).length > (t.match(/[A-Za-z\u00C0-\u04FF]+/g) || []).length;
 const sizeOf = (wide, n) => (wide ? `${Math.round(n / 2)} 个字（标点也算，英文和数字两个字母算一个字）` : `${Math.round(n / 6)} 个词`);
-const langRule = (wide) => (wide ? '' : '\n- 这段草稿不是中文：输出必须和草稿是同一种语言，一个中文字都不要写。');
+const langRule = (wide) => (wide ? '' : '\n- 这段草稿不是中文：输出必须和草稿是同一种语言，一个中文字都不要写。\n- 语法错误都要改对（主谓一致、时态、单复数、冠词、介词），例如 "the price go down" 要写成 "the price goes down"。口语、缩写和语气词可以留，读起来要像母语的人随手发的。');
 
 // draft：草稿；context：正在回复的对话（主帖、评论，sw.js xEditContext 整理好的），没有就是空；skill：要不要带上去 AI 味规则；max：加权长度上限，0 是不限
 // to：改完写成哪种语言（EDIT_LANGS 的代码），空就是草稿原来的语言
@@ -92,7 +92,7 @@ ${draft}
 </草稿>`;
 }
 
-// 「析」下面接着问时的「改」：把口述的问题理顺、说清楚。是问给模型的，不是发帖，不限长度，也不用去 AI 味
+// 「问」下面接着问时的「改」：把口述的问题理顺、说清楚。是问给模型的，不是发帖，不限长度，也不用去 AI 味
 export function askEditPrompt({ draft, context = '' }) {
   return `下面 <问题> 里是我读完一条 X（推特）帖子和它的分析后，想接着问 AI 的话，多半是用语音输入的：有识别错的字，有重复和口头禅，有的地方不通顺。请帮我改成一个清楚、好回答的问题。你只改写，不要回答它。
 

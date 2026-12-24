@@ -2,17 +2,13 @@
 
 **English** · [中文](README.md)
 
-A free Chrome extension for watching videos and reading X in other languages. You bring your own API key.
+If a video plays in a browser tab, click **Sub** for dual subtitles. On X there’s more: translate posts, ask about them, clean up drafts and save media. Free and open source.
 
 **[Download the latest zip](https://github.com/sprocsw/live-bilingual-subtitles/releases/latest)** · Chrome on Windows, Mac and Linux
 
 > The menus follow your browser's language: Chinese in a Chinese browser, English everywhere else. You can switch at the top right of the settings page.
 
-<p>
-<img src="images/en-1-overview.webp" width="32%" alt="All features and the four install steps">
-<img src="images/en-2-buttons.webp" width="32%" alt="Where each button sits on X">
-<img src="images/en-3-settings.webp" width="32%" alt="What each setting does">
-</p>
+<p><img src="images/en-1-poster.webp" width="100%" alt="All features and how to use each button"></p>
 
 ## What it does
 
@@ -21,13 +17,16 @@ A free Chrome extension for watching videos and reading X in other languages. Yo
 | Video on any website | **Sub** | Dual subtitles, on live streams too |
 | Next to Sub, once subtitles are on | **Dub** | A voice-over |
 | X posts | Translate icon | The post in your language, right in place. **Show original** brings it back |
-| X posts | Light bulb | The context, key points and stance. You can ask follow-ups |
+| X posts | Click the question bubble | The context, key points and stance. You can ask follow-ups |
+| X posts | Hold the question bubble | A text box. Ask your own question and get just that answer |
 | X posts | Copy icon | The full text, links and quoted post |
 | X posts | ↓ | The best-quality video or full-size images |
-| X reply and post box | **Fix** | Your rough draft, cleaned up in the same language |
+| X reply and post box | **Fix** | Your rough or dictated draft, cleaned up in the same language and cut to fit X’s limit |
 | X reply and post box | **EN** | Your draft rewritten in natural English (other languages available) |
 
 Fix and EN only change the text in the box. **They never post for you.** Subtitles you've already made are kept on your computer, so watching again costs nothing, and you can export them as SRT.
+
+**Tested on real pages:** YouTube, X, Bilibili, TED, CNN, BBC and Twitch live streams. DRM video like Netflix isn’t supported.
 
 ## Install (about 3 minutes)
 
