@@ -707,7 +707,7 @@ async function xRoutes(settings, which) {
   return [...list.filter((r) => !cooled(r)), ...list.filter(cooled)];
 }
 // OpenAI 兼容接口的请求体：支持推理强度的带上
-const compatBody = (cfg, prompt, imgs, plain) => ({ model: cfg.model, messages: [{ role: 'user', content: xContent('compat', prompt, imgs) }], ...(plain ? {} : { ...cfg.extra, ...(cfg.effort ? { reasoning_effort: cfg.effort } : {}) }) });
+const compatBody = (cfg, prompt, imgs, plain, more = []) => ({ model: cfg.model, messages: [{ role: 'user', content: xContent('compat', prompt, imgs) }, ...more], ...(plain ? {} : { ...cfg.extra, ...(cfg.effort ? { reasoning_effort: cfg.effort } : {}) }) });
 async function inlineImage(url) {
   const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error(T('图片 ', 'Image ') + r.status);
@@ -717,12 +717,12 @@ async function inlineImage(url) {
   return `data:${(r.headers.get('content-type') || 'image/jpeg').split(';')[0]};base64,${btoa(b)}`;
 }
 // 问一家：不收图或不认参数（400）时，去掉图和额外参数再问一次。欠费、限流不重试，直接换下一家
-async function compatAsk(cfg, prompt, images, send) {
+async function compatAsk(cfg, prompt, images, send, more) {
   // 有一张图下不来就整批不带：少了中间一张，提示词里写的「第几张」会对不上
   const imgs = cfg.inline ? await Promise.all(images.slice(0, X_IMGS).map(inlineImage)).catch(() => []) : images;
-  try { return await send(compatBody(cfg, prompt, imgs)); } catch (e) {
+  try { return await send(compatBody(cfg, prompt, imgs, false, more)); } catch (e) {
     if (e.status !== 400 && e.status !== 422 || TL_COOL_RE.test(e.message) || (!imgs.length && !cfg.loose)) throw e;
-    return send(compatBody(cfg, prompt, [], cfg.loose));
+    return send(compatBody(cfg, prompt, [], cfg.loose, more));
   }
 }
 // Claude 的推理强度：设置里选的优先；空 = 这个模型不支持，不传
@@ -1047,12 +1047,19 @@ async function xAnalyzePrompt({ post, id, langName }) {
   }
   post = await xParentFill(post, id);
   const pics = xPics(post);
-  const prompt = `你是一位熟悉科技、政治、商业和网络文化的资深分析员。下面是一条 X（推特）帖子（附图已附上${post.parent ? '；它是一条回复，先附上了它回复的那条' : ''}）。请用${langName}帮读者看懂它：\n` +
+  const prompt = `你是一位熟悉科技、政治、商业和网络文化的资深分析员。下面是一条 X（推特）帖子${[pics.urls.length ? '附图已附上' : '', post.parent ? '它是一条回复，先附上了它回复的那条' : ''].filter(Boolean).join('；').replace(/^(.+)$/, '（$1）')}。请用${langName}帮读者看懂它：\n` +
     `1. 一句话概括：这条帖子在说什么。\n2. 背景：涉及的人物、机构、事件和来龙去脉（你确定知道的才写；不确定的明确说"不确定"，不要编）。\n` +
     `3. 要点与立场：作者的核心观点、态度、潜台词；如果是回复或引用，说清楚对方说了什么（内容在图里就先把图里的话讲明白）、在回应谁、分歧在哪。\n4. 值得注意：可能的夸大、误导、遗漏或需要核实的说法；对读者有什么影响。\n` +
     `简洁、有信息量，总共不超过 400 字；用小标题和短列表，不要客套话。\n\n` + xPostText({ ...post, pics: pics.note });
   return { prompt, images: pics.urls };
 }
+// 「析」下面接着问：第一条还是分析时那份（帖子全文、引用、上一楼、图），后面接上分析和前面的问答，最后是新问题
+const ASK_KEEP = 12; // 问答太多时只带最近这些轮（帖子和分析一直带着）
+const askMore = ({ an, turns = [], ask, langName }) => [
+  { role: 'assistant', content: an },
+  ...turns.slice(-ASK_KEEP).flatMap((t) => [{ role: 'user', content: t.q }, { role: 'assistant', content: t.a }]),
+  { role: 'user', content: `${ask}\n\n（这是读者看完上面的内容接着问的。像聊天一样直接回答，不用写「结论」这类小标题，也不要重复已经讲过的；几句话能说清就只写几句话，内容确实多才分点，一般不超过 250 字。用提问的语言回答，看不出是哪种语言就用${langName}。帖子里没写、你也不确定的，明说不确定，不要编；你现在不能上网，问到你不知道的新消息就直说。读者在这里只能打字，不能发图片和文件。）` },
+];
 
 // 流式回复（SSE）：一段一段读出 {event, data}
 async function* sseEvents(res, signal) {
@@ -1088,11 +1095,11 @@ async function streamFail(res, who) {
   return err;
 }
 // Claude 边生成边回传：onText(这次新出的字)
-async function claudeStream(r, content, { maxTokens = 4000, effort = 'low' } = {}, onText, signal) {
+async function claudeStream(r, content, { maxTokens = 4000, effort = 'low', more = [] } = {}, onText, signal) {
   const res = await fetch(r.url, {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'x-api-key': r.key, 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: r.model, max_tokens: maxTokens, stream: true, ...claudeEffort(r, effort), messages: [{ role: 'user', content }] }),
+    body: JSON.stringify({ model: r.model, max_tokens: maxTokens, stream: true, ...claudeEffort(r, effort), messages: [{ role: 'user', content }, ...more] }),
   });
   if (!res.ok) throw await streamFail(res, 'Claude');
   let text = '', tok = 0;
@@ -1126,6 +1133,7 @@ const xVia = (r) => `${X_NAMES[r.id]} ${r.id === 'claude' ? r.model.replace(/^cl
 // 和 xRun 一样按顺序换家，但每家都边生成边回传：
 //   emit({type:'start', via})  开始用这一家（换家时前面出的字作废，页面清空重来）
 //   emit({type:'delta', text}) 新出的字
+// opts.more：第一条（带图）后面接着的对话，「析」下面接着问时用
 async function xRunStream(which, prompt, images, opts, emit, signal) {
   const { settings } = await chrome.storage.local.get('settings');
   const routes = await xRoutes(settings || {}, which);
@@ -1141,7 +1149,7 @@ async function xRunStream(which, prompt, images, opts, emit, signal) {
       const onText = (t) => emit({ type: 'delta', text: t });
       let out;
       if (r.id === 'claude') out = await claudeStream(r, xContent('claude', prompt, images), opts, onText, ac.signal);
-      else out = await compatAsk(r.cfg, prompt, images, (b) => compatStream(r.cfg, b, onText, ac.signal));
+      else out = await compatAsk(r.cfg, prompt, images, (b) => compatStream(r.cfg, b, onText, ac.signal), opts.more);
       if (!out.text) throw new Error(T('返回是空的', 'the reply came back empty'));
       await addUsage('tl:x-' + r.id, out.tok);
       return { text: out.text, via, switched: fails.length > 0 };
@@ -1290,9 +1298,10 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener(async (msg) => {
     await XLSI18N.ready;
     try {
-      const { prompt, images } = await xAnalyzePrompt(msg);
-      const r = await xRunStream('an', prompt, images, { maxTokens: 3000, effort: 'medium' }, send, ac.signal);
-      send({ type: 'done', ...r });
+      // 接着问：页面把分析时用的那份内容带回来，不用重新去读帖子（后台随时会被浏览器收掉，记在这边靠不住）
+      const { prompt, images } = msg.ask ? msg.ctx : await xAnalyzePrompt(msg);
+      const r = await xRunStream('an', prompt, images, { maxTokens: 3000, effort: 'medium', more: msg.ask ? askMore(msg) : [] }, send, ac.signal);
+      send({ type: 'done', ...r, ...(msg.ask ? {} : { ctx: { prompt, images } }) });
     } catch (e) { send({ type: 'error', error: e.message || String(e) }); }
   });
 });

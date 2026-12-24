@@ -21,7 +21,7 @@ A free Chrome extension for watching videos and reading X in other languages. Yo
 | Video on any website | **Sub** | Dual subtitles, on live streams too |
 | Next to Sub, once subtitles are on | **Dub** | A voice-over |
 | X posts | Translate icon | A translation, right under the post |
-| X posts | Light bulb | The context, key points and stance |
+| X posts | Light bulb | The context, key points and stance. You can ask follow-ups |
 | X posts | Copy icon | The full text, links and quoted post |
 | X posts | ↓ | The best-quality video or full-size images |
 | X reply and post box | **Fix** | Your rough draft, cleaned up in the same language |

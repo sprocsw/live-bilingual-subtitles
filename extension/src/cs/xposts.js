@@ -3,7 +3,7 @@
 //  复制图标：点了把整条帖子（作者、时间、链接、全文、译文、引用、图片视频地址、互动数）复制成纯文本，不花钱
 //  下载箭头：帖子（连引用帖）里有图或视频时才出现，点一下全部下载，图片取原图、视频取最高清，不花钱；存好了变成绿色对号。
 //    点开大图、视频的界面里，底下那一排最右边也有，只下正在看的这一个
-//  「析」点了让模型分析这条帖子：背景、要点、立场、要注意的地方
+//  「析」点了让模型分析这条帖子：背景、要点、立场、要注意的地方。分析下面有输入框，可以接着问；问新的一句时前面的收起来，点标题再展开
 //  「改」在回复框、发帖框的「回复」「发帖」按钮左边：把口述的草稿改顺，直接换进框里；点「原」换回原文。不会替用户发出去
 //  「英」在「改」右边：改顺后写成英文（设置里可换成别的语言，或不显示）
 // 线路（Claude API / 本机 CPA）、模型、推理强度在设置页选；选的那条不行就换另一条
@@ -239,64 +239,194 @@
   // 简单的 Markdown：标题、粗体、列表、段落
   function md(t) {
     return esc(t).split('\n').map((l) => {
-      l = l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+      l = l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*(?![*\w])/g, '$1<i>$2</i>').replace(/`([^`]+)`/g, '<code style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em;background:rgba(113,118,123,.2);border-radius:4px;padding:1px 4px">$1</code>');
       if (/^#{1,6}\s/.test(l)) return `<div style="font-weight:700;margin:8px 0 2px">${l.replace(/^#+\s*/, '')}</div>`;
       if (/^\s*[-*•]\s/.test(l)) return `<div style="padding-left:1.1em;text-indent:-.8em">• ${l.replace(/^\s*[-*•]\s/, '')}</div>`;
       return l.trim() ? `<div>${l}</div>` : '<div style="height:6px"></div>';
     }).join('');
   }
-  // 正在生成的分析：帖子 → { port, box }；关掉分析框就断开，后台停止生成
+  // 正在生成的分析或回答：帖子 → { port, onStop }；关掉分析框就断开，后台停止生成
   const running = new Map();
-  const headHtml = (via, more = '') => T(`<div style="display:flex;justify-content:space-between;font-size:13px;color:rgb(113,118,123);margin-bottom:6px"><span>帖子分析 · ${esc(via)}${more}</span><span class="xls-x" style="cursor:pointer">✕</span></div>`, `<div style="display:flex;justify-content:space-between;font-size:13px;color:rgb(113,118,123);margin-bottom:6px"><span>Post explained · ${esc(via)}${more}</span><span class="xls-x" style="cursor:pointer">✕</span></div>`);
   function stopRun(art) {
     const r = running.get(art);
     if (!r) return;
     running.delete(art);
     try { r.port.disconnect(); } catch (e) {}
+    r.onStop?.();
   }
+  // 让后台边生成边发回来。on.text(到目前为止的字, 用的模型, 换家说明)、on.done(结果)、on.fail(原因)、on.stop()（用户停的，或框没了）
+  function stream(art, box, msg, on) {
+    let port;
+    try { port = chrome.runtime.connect({ name: 'xls-xanalyze' }); } catch (e) { return false; }
+    const run = { port };
+    running.set(art, run);
+    let via = '', text = '', note = '', timer = 0;
+    const paint = () => {
+      timer = 0;
+      if (running.get(art) !== run) return;
+      if (!box.isConnected) stopRun(art); else on.text(text, via, note);
+    };
+    const later = () => { if (!timer) timer = setTimeout(paint, 60); };
+    const finish = () => { clearTimeout(timer); timer = 0; running.delete(art); try { port.disconnect(); } catch (e) {} };
+    run.onStop = () => { clearTimeout(timer); timer = 0; on.stop(text, via); };
+    port.onMessage.addListener((m) => {
+      if (running.get(art) !== run) return;
+      if (m.type === 'start') { via = m.via; text = ''; note = m.after ? T(`${m.after.replace(/ ?[（(].*$/, '')}没成功，改用 ${m.via}`, `${m.after.replace(/ ?[（(].*$/, '')} didn’t work, using ${m.via}`) : ''; later(); }
+      else if (m.type === 'delta') { text += m.text; later(); }
+      else if (m.type === 'done') { finish(); on.done(m); }
+      else if (m.type === 'error') { finish(); on.fail(m.error); }
+    });
+    port.onDisconnect.addListener(() => { if (running.get(art) === run) { finish(); on.fail(''); } });
+    port.postMessage(msg);
+    return true;
+  }
+  const GREY = 'color:rgb(113,118,123);font-size:13px';
+  const noteHtml = (t) => (t ? `<div style="${GREY};margin-bottom:4px">${esc(t)}</div>` : '');
+  const SEND = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M6 11l6-6 6 6"/></svg>';
+  const HALT = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
+  const CHEV = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;transition:transform .15s"><path d="M9 5l7 7-7 7"/></svg>';
+  // 分析框：最上面是分析，往下是一问一答，最底下是输入框。
+  // 放在页面里、不放 Shadow DOM：X 的单键快捷键（J、K、L……）看焦点在不在输入框里，藏进 Shadow DOM 它就认不出来，打字会触发
+  function chatBox(art, btn, c) {
+    const box = showBox(art, `<div class="xls-secs"></div><div class="xls-err" role="status" style="color:rgb(244,33,46);font-size:13px;margin-top:8px" hidden></div>
+      <div class="xls-ask" style="display:none;align-items:flex-end;gap:8px;margin-top:12px;padding:5px 5px 5px 14px;border:1px solid rgba(113,118,123,.45);border-radius:20px">
+        <textarea rows="1" maxlength="4000" style="all:unset;flex:1;min-width:0;box-sizing:border-box;height:28px;max-height:160px;padding:3px 0;overflow-y:auto;font:15px/22px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;cursor:text"></textarea>
+        <button type="button" class="xls-send" style="all:unset;flex:none;width:28px;height:28px;border-radius:50%;background:rgb(29,155,240);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer"></button></div>`);
+    const $ = (q) => box.querySelector(q);
+    const list = $('.xls-secs'), row = $('.xls-ask'), input = $('textarea'), send = $('.xls-send'), errEl = $('.xls-err');
+    // 在框里打字、粘贴，别让 X 当成对帖子的操作（回车会打开帖子）
+    ['keydown', 'keypress', 'keyup', 'paste', 'copy', 'cut', 'pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach((t) => box.addEventListener(t, stop));
+    const secs = [];
+    // 一段：标题一行（点了收起、展开）+ 内容。rec.hide 记着收没收，关了再打开还是那样
+    function section(rec, first) {
+      const el = document.createElement('div');
+      el.className = 'xls-sec';
+      if (!first) el.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px solid rgba(113,118,123,.25)';
+      el.innerHTML = `<div style="display:flex;align-items:flex-start;gap:10px"><button type="button" class="xls-tog" style="all:unset;box-sizing:border-box;flex:1;min-width:0;display:flex;align-items:${first ? 'center' : 'flex-start'};gap:6px;cursor:pointer;${first ? GREY : 'font-weight:600'}">${CHEV}<span style="min-width:0;overflow-wrap:anywhere"></span></button>${first ? `<span class="xls-x" title="${T('关掉', 'Close')}" style="cursor:pointer;${GREY}">✕</span>` : ''}</div><div class="xls-body" style="margin-top:6px"></div>`;
+      const tog = el.querySelector('.xls-tog'), label = tog.querySelector('span'), body = el.querySelector('.xls-body');
+      const sec = {
+        el, rec,
+        title(t) { label.textContent = t; },
+        html(h) { body.innerHTML = h; },
+        fold(hide) {
+          rec.hide = hide;
+          body.style.display = hide ? 'none' : '';
+          tog.setAttribute('aria-expanded', String(!hide));
+          tog.title = hide ? T('展开', 'Expand') : T('收起', 'Collapse');
+          if (!first) tog.firstElementChild.style.marginTop = '5px'; // 和第一行字对齐
+          tog.firstElementChild.style.transform = hide ? '' : 'rotate(90deg)';
+          // 收起时长问题只留一行
+          if (!first) label.style.cssText = 'min-width:0;' + (hide ? 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' : 'overflow-wrap:anywhere;white-space:pre-wrap');
+        },
+      };
+      tog.addEventListener('click', () => sec.fold(!rec.hide));
+      // 键盘操作时看得见焦点（all:unset 把默认的框去掉了）
+      tog.addEventListener('focus', () => { if (tog.matches(':focus-visible')) tog.style.outline = '2px solid rgb(29,155,240)'; });
+      tog.addEventListener('blur', () => { tog.style.outline = ''; });
+      sec.fold(!!rec.hide);
+      secs.push(sec); list.append(el);
+      return sec;
+    }
+    const answerHtml = (t) => md(t.a) + (t.stopped ? noteHtml(T('（停在这里了）', '(stopped here)')) : '') + (t.via && t.via !== c.an?.via ? `<div style="${GREY};margin-top:4px">${esc(t.via)}</div>` : '');
+    const fail = (t) => { errEl.textContent = t; errEl.hidden = !t; };
+    const size = () => { input.style.height = '28px'; input.style.height = Math.min(160, Math.max(28, input.scrollHeight)) + 'px'; };
+    function sync() {
+      const busy = running.has(art), can = busy || !!input.value.trim();
+      send.innerHTML = busy ? HALT : SEND;
+      send.title = busy ? T('停止', 'Stop') : T('发送（回车）', 'Send (Enter)');
+      send.setAttribute('aria-label', send.title);
+      send.setAttribute('aria-disabled', String(!can));
+      send.style.opacity = can ? '1' : '.4';
+      btn.classList.toggle('busy', busy);
+    }
+    const setText = (v) => { input.value = v; if (c.an) c.an.draft = v; size(); sync(); };
+    function openAsk() {
+      row.style.display = 'flex';
+      input.placeholder = c.an.turns.length ? T('继续问…', 'Ask something else…') : T('接着问…', 'Ask a follow-up…');
+      input.setAttribute('aria-label', T('接着这条分析提问', 'Ask a follow-up about this post'));
+      setText(c.an.draft || '');
+    }
+    // 前面的收起来以后页面会变短：新问题跑到屏幕外面，或太靠下、回答要往下翻才看得到，就挪到上面三分之一处
+    function bringUp(el) {
+      let sc = el.parentElement;
+      while (sc && !(/auto|scroll/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight + 1)) sc = sc.parentElement;
+      sc = sc && sc !== document.body && sc !== document.documentElement ? sc : null;
+      const y = el.getBoundingClientRect().top - (sc ? sc.getBoundingClientRect().top : 0), h = sc ? sc.clientHeight : innerHeight;
+      if (y < 70 || y > h * 0.6) (sc || window).scrollBy(0, y - Math.round(h * 0.3));
+    }
+    function ask() {
+      const q = input.value.trim(), an = c.an;
+      if (!q || !an || running.has(art)) return;
+      fail('');
+      if (!XLS.alive()) { fail(GONE()); return; }
+      const turn = { q, a: '', via: '' }, was = secs.map((x) => !!x.rec.hide);
+      for (const x of secs) x.fold(true);
+      const sec = section(turn);
+      sec.title(q);
+      sec.html(noteHtml(T('正在想…', 'Thinking…')));
+      const keep = (extra) => { Object.assign(turn, extra); an.turns.push(turn); sec.html(answerHtml(turn)); openAsk(); };
+      // 没答成：问题放回输入框（这期间又打了字就接在后面），前面的恢复原样
+      const undo = () => {
+        sec.el.remove(); secs.splice(secs.indexOf(sec), 1);
+        secs.forEach((x, i) => x.fold(was[i]));
+        setText([q, input.value.trim()].filter(Boolean).join('\n'));
+      };
+      const ok = stream(art, box, { ask: q, ctx: an.ctx, an: an.text, turns: an.turns.map((t) => ({ q: t.q, a: t.a })), langName: targetName() }, {
+        text: (t, via, note) => sec.html(noteHtml(note) + (t ? md(t) : noteHtml(T('正在想…', 'Thinking…')))),
+        done: (m) => keep({ a: m.text, via: m.via }),
+        stop: (t, via) => { if (t.trim()) keep({ a: t.trim(), via, stopped: true }); else undo(); if (!box.isConnected) btn.classList.remove('on'); }, // 框没了（关掉，或 X 重画了帖子）：再点「析」还在
+        fail: (e) => { undo(); fail(e ? T('没答成：', 'Couldn’t answer: ') + e : XLS.alive() ? T('中断了，再发一次试试', 'Interrupted. Send it again') : GONE()); },
+      });
+      if (!ok) { undo(); fail(GONE()); return; }
+      setText('');
+      bringUp(sec.el);
+    }
+    input.addEventListener('input', () => { if (c.an) c.an.draft = input.value; size(); sync(); });
+    // 回车发送，Shift+回车换行；输入法正在选字时的回车不算
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      if (e.isTrusted) ask();
+    });
+    input.addEventListener('focus', () => { row.style.borderColor = 'rgb(29,155,240)'; });
+    input.addEventListener('blur', () => { row.style.borderColor = 'rgba(113,118,123,.45)'; });
+    row.addEventListener('mousedown', (e) => { if (e.target === row) { e.preventDefault(); input.focus(); } });
+    send.addEventListener('mousedown', (e) => e.preventDefault()); // 点发送不丢输入框的光标
+    send.addEventListener('click', (e) => { if (!e.isTrusted) return; if (running.has(art)) stopRun(art); else ask(); });
+    return { box, section, openAsk, answerHtml, sync };
+  }
+  const anTitle = (via, more = '') => T(`帖子分析 · ${via}${more}`, `Post explained · ${via}${more}`);
   function analyze(art, btn) {
     const old = art.querySelector('.xls-an');
     if (old || running.has(art)) { stopRun(art); old?.remove(); btn.classList.remove('on', 'busy'); return; }
     const key = (postId(art) || '') + '|' + settings.targetLang;
     const c = cache.get(key) || { tr: new Map() };
     cache.set(key, c);
-    if (c.an) { showBox(art, headHtml(c.an.via) + md(c.an.text)); btn.classList.add('on'); return; }
-    if (!XLS.alive()) return;
-    // 边生成边显示：后台每出一段字就发过来，框里跟着长
-    let port;
-    try { port = chrome.runtime.connect({ name: 'xls-xanalyze' }); } catch (e) { return; }
-    const box = showBox(art, headHtml(T('分析中…', 'Working on it…')));
-    const run = { port, box };
-    running.set(art, run);
-    btn.classList.add('busy', 'on');
-    let via = '', text = '', note = '', timer = 0;
-    const paint = () => {
-      timer = 0;
-      if (!box.isConnected) { if (running.get(art) === run) { stopRun(art); btn.classList.remove('on', 'busy'); } return; }
-      box.innerHTML = headHtml(via || T('分析中…', 'Working on it…'), T(' · 生成中…', ' · writing…')) + (note ? `<div style="font-size:13px;color:rgb(113,118,123);margin-bottom:4px">${esc(note)}</div>` : '') + md(text);
-    };
-    const later = () => { if (!timer) timer = setTimeout(paint, 60); };
-    const finish = () => { clearTimeout(timer); timer = 0; if (running.get(art) === run) running.delete(art); btn.classList.remove('busy'); try { port.disconnect(); } catch (e) {} };
-    port.onMessage.addListener((m) => {
-      if (running.get(art) !== run) return;
-      if (m.type === 'start') { via = m.via; text = ''; note = m.after ? T(`${m.after.replace(/ ?[（(].*$/, '')}没成功，改用 ${m.via}`, `${m.after.replace(/ ?[（(].*$/, '')} didn’t work, using ${m.via}`) : ''; later(); }
-      else if (m.type === 'delta') { text += m.text; later(); }
-      else if (m.type === 'done') {
-        finish();
-        c.an = { text: m.text, via: m.via };
-        if (box.isConnected) box.innerHTML = headHtml(m.via) + md(m.text);
-      } else if (m.type === 'error') {
-        finish();
-        box.remove(); btn.classList.remove('on');
-        showNote(art, T('分析失败：', 'Couldn’t explain this post: ') + m.error);
-      }
+    if (!c.an && !XLS.alive()) return;
+    const ui = chatBox(art, btn, c);
+    btn.classList.add('on');
+    if (c.an) { // 分析过：连同问过的一起放回来
+      const top = ui.section(c.an, true);
+      top.title(anTitle(c.an.via)); top.html(md(c.an.text));
+      for (const t of c.an.turns) { const s = ui.section(t); s.title(t.q); s.html(ui.answerHtml(t)); }
+      ui.openAsk();
+      return;
+    }
+    const rec = {}, top = ui.section(rec, true);
+    top.title(anTitle(T('分析中…', 'Working on it…')));
+    const drop = () => { ui.box.remove(); btn.classList.remove('on', 'busy'); };
+    const ok = stream(art, ui.box, { post: { ...readPost(art), parent: parentPost(art) }, id: postId(art), langName: targetName() }, {
+      text: (t, via, note) => { top.title(anTitle(via || T('分析中…', 'Working on it…'), T(' · 生成中…', ' · writing…'))); top.html(noteHtml(note) + md(t)); },
+      done: (m) => {
+        c.an = Object.assign(rec, { text: m.text, via: m.via, ctx: m.ctx, turns: [] });
+        top.title(anTitle(m.via)); top.html(md(m.text));
+        ui.openAsk();
+      },
+      stop: drop,
+      fail: (e) => { drop(); if (e) showNote(art, T('分析失败：', 'Couldn’t explain this post: ') + e); else if (XLS.alive()) showNote(art, T('分析中断了，再点一次「析」试试', 'Interrupted. Click “Explain” again')); },
     });
-    port.onDisconnect.addListener(() => {
-      if (running.get(art) !== run) return;
-      finish(); box.remove(); btn.classList.remove('on');
-      if (XLS.alive()) showNote(art, T('分析中断了，再点一次「析」试试', 'Interrupted. Click “Explain” again'));
-    });
-    port.postMessage({ post: { ...readPost(art), parent: parentPost(art) }, id: postId(art), langName: targetName() });
+    if (!ok) { drop(); return; }
+    ui.sync();
   }
 
   // ---------- 复制 ----------
@@ -553,7 +683,7 @@
       host = document.createElement('xls-xbtns');
       const sr = host.attachShadow({ mode: 'open' });
       host.dataset.gen = GEN;
-      sr.innerHTML = T(`<style>${CSS}</style><button class="tl" type="button" title="翻译这条帖子">翻</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="复制这条帖子">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="分析这条帖子（背景、要点、立场、要注意的地方）">析</button>`, `<style>${CSS}</style><button class="tl" type="button" title="Translate this post" aria-label="Translate this post">${TRANSLATE}</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="Copy this post">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="Explain this post (background, key points, stance, what to watch out for)" aria-label="Explain this post">${EXPLAIN}</button>`);
+      sr.innerHTML = T(`<style>${CSS}</style><button class="tl" type="button" title="翻译这条帖子">翻</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="复制这条帖子">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="分析这条帖子（背景、要点、立场、要注意的地方），看完可以接着问">析</button>`, `<style>${CSS}</style><button class="tl" type="button" title="Translate this post" aria-label="Translate this post">${TRANSLATE}</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="Copy this post">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="Explain this post (background, key points, stance, what to watch out for), then ask follow-ups" aria-label="Explain this post">${EXPLAIN}</button>`);
       const tl = sr.querySelector('.tl'), an = sr.querySelector('.an'), cp = sr.querySelector('.cp');
       // 只认真实的鼠标点击（要花钱）；不让点击穿透到帖子（会打开帖子页）
       tl.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) toggleTl(art, tl); });
