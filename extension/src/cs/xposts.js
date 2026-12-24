@@ -1,4 +1,4 @@
-// X（推特）帖子：在每条帖子右上角 Grok 图标左边加几个小按钮
+// X（推特）帖子：给每条帖子加几个小按钮。时间线上放在底下那排最右边（分享后面），帖子详情页放在右上角 Grok 图标左边
 //  「翻」帖子文字和目标语言不一样时才出现（X 自己翻过的会标成目标语言，就不出现）；点了即时翻译，再点切回原文
 //  复制图标：点了把整条帖子（作者、时间、链接、全文、译文、引用、图片视频地址、互动数）复制成纯文本，不花钱
 //  下载箭头：帖子（连引用帖）里有图或视频时才出现，点一下全部下载，图片取原图、视频取最高清，不花钱；存好了变成绿色对号。
@@ -725,8 +725,13 @@
       ['pointerdown', 'mousedown', 'mouseup', 'pointerup'].forEach((t) => host.addEventListener(t, stop));
     }
     host.toggleAttribute('data-line', !!line);
+    // 时间线上 X 把 Grok、书签、分享放在底下那排的最右边一组（2026-12-24 看的真实页面）：我们的放在这组最后，自成一组，不夹在中间
+    const tail = !line && grok && own(grok.closest('[role="group"]')) ? grok.parentElement : null;
     if (line) {
       if (line.nextElementSibling !== host) line.after(host);
+    } else if (tail) {
+      // X 后来又补了按钮就再挪到最后；最多挪几次，免得和别的也抢最后一位的插件来回换
+      if (host.parentElement !== tail || (tail.lastElementChild !== host && (host.xlsMoves = (host.xlsMoves || 0) + 1) < 5)) tail.append(host);
     } else if (!host.isConnected || host.previousElementSibling?.matches('[role="group"]')) {
       ref.parentElement.insertBefore(host, ref);
     } else if (grok && host.nextElementSibling !== grok) {
