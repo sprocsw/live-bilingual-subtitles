@@ -47,6 +47,7 @@ async function load() {
   $('#xPostTools').checked = s.xPostTools !== false;
   $('#xAskWeb').checked = s.xAskWeb !== false;
   $('#xAskNext').checked = s.xAskNext !== false;
+  $('#xMemoDays').value = memoWas = String(s.xMemoDays ?? 30);
   $('#xDlAsk').checked = s.xDlAsk !== false;
   $('#xModelAuto').checked = s.xModelAuto !== false;
   $('#key-cpa').value = s.keys.cpa || '';
@@ -176,6 +177,7 @@ function collect(prev) {
     xPostTools: $('#xPostTools').checked,
     xAskWeb: $('#xAskWeb').checked,
     xAskNext: $('#xAskNext').checked,
+    xMemoDays: Number($('#xMemoDays').value),
     xDlAsk: $('#xDlAsk').checked,
     xModelAuto: $('#xModelAuto').checked,
     ...xRouteSettings(),
@@ -416,6 +418,29 @@ function download(name, text) {
 
 // 已保存的字幕：平时收起，只显示一行总数；点开才列出来，先列 20 条，可以筛选、再多显示
 let cacheAll = null, cacheShow = 20;
+// ---- 帖子的记录（分析、问答、译文）----
+let memoWas = '30', memoN = 0;
+async function memoSummary() {
+  const r = await XLS.bg('x.memoStat').catch(() => null);
+  memoN = r?.n || 0;
+  const size = r?.bytes >= 1048576 ? (r.bytes / 1048576).toFixed(1) + ' MB' : Math.ceil((r?.bytes || 0) / 1024) + ' KB';
+  $('#memoSum').textContent = !r ? T('没读到', 'Couldn’t read them') : memoN ? T(`${memoN} 条帖子，其中 ${r.asked} 条问过，共 ${size}`, `${memoN} post${memoN === 1 ? '' : 's'}, ${r.asked} with questions, ${size}`) : T('还没有', 'None yet');
+  $('#memoClear').disabled = !memoN;
+}
+$('#memoClear').addEventListener('click', async () => {
+  if (!confirm(T('清空全部帖子记录？以前的分析、问答和译文都会删掉，找不回来。', 'Delete all saved posts? Their explanations, questions and translations will be gone for good.'))) return;
+  await XLS.bg('x.memoClear');
+  memoSummary();
+});
+// 选「不保存」：已经存的一起删，先问一句；不同意就变回原来的（这个监听比自动保存先跑到）
+$('#xMemoDays').addEventListener('change', async (e) => {
+  const el = e.target, off = el.value === '0';
+  if (off && memoN && !confirm(T('以后不再保存，已经存的帖子记录也会删掉。确定吗？', 'Stop saving, and delete the posts already saved?'))) { el.value = memoWas; return; }
+  memoWas = el.value;
+  if (off) await XLS.bg('x.memoClear');
+  setTimeout(memoSummary, 400); // 等新的天数存好
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) memoSummary(); });
 async function cacheSummary() {
   const list = await XLS.bg('cache.list');
   cacheAll = Array.isArray(list) ? list : [];
@@ -822,6 +847,6 @@ async function fillFromBackupFile() {
 
 fillFromBackupFile().catch(() => 0).then((n) => load().then(() => {
   renderUps(); checkUps(false);
-  showPanel(location.hash.slice(1) || 'keys'); renderUsage(); cacheSummary(); backupState();
+  showPanel(location.hash.slice(1) || 'keys'); renderUsage(); cacheSummary(); memoSummary(); backupState();
   if (n) { const out = $('#res-backup'); out.className = 'res ok'; out.textContent = T(`✓ 从备份文件填回了 ${n} 个空着的 Key`, `✓ Filled in ${n} missing key${n === 1 ? '' : 's'} from the backup file`); }
 }));

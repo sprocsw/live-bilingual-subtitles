@@ -27,6 +27,8 @@
   button.got, button.got:hover { color: rgb(0,186,124); }
   button.got:hover { background: rgba(0,186,124,.12); }
   button.busy { animation: blink 1s infinite; }
+  button.an { position: relative; }
+  button.has::after { content: ''; position: absolute; top: 3px; right: 2px; width: 5px; height: 5px; border-radius: 50%; background: rgb(29,155,240); }
   button.hold { color: rgb(29,155,240); background: rgba(29,155,240,.28); transform: scale(1.18); transition: transform .4s, background .4s; }
   button[hidden] { display: none; }
   @keyframes blink { 50% { opacity: .35; } }`;
@@ -34,9 +36,44 @@
   let settings = null;
   const load = async () => { settings = await XLS.loadSettings(); };
   load();
-  try { chrome.storage.onChanged.addListener((c) => { if (c.settings) load(); }); } catch (e) {}
+  try { chrome.storage.onChanged.addListener((c) => { if (c.settings) load().then(loadAsked); if (c.xMemoCleared) forget(); }); } catch (e) {}
 
-  const cache = new Map(); // 帖子编号|目标语言 → { tr: Map(段落原文 → 译文), via, an: {text, via} }
+  const cache = new Map(); // 帖子编号|目标语言 → { key, tr: Map(段落原文 → 译文), via, an: { text, via, turns… } }
+  // ---- 记录存在电脑上（后台 x-memo.js），刷新、关了页面再回来还在 ----
+  let gen = 0;            // 清空一次加一：清空前留在页面上的，之后不再存回去
+  let asked = new Set();  // 有分析或问答的帖子，「问」上点个小点
+  const memoOn = () => settings?.xMemoDays !== 0 && XLS.alive();
+  const pick = (t) => ({ q: t.q, a: t.a, src: t.src, via: t.via, at: t.at, stopped: t.stopped, hide: t.hide, next: t.next });
+  async function save(c) {
+    if (!c.key || c.gen !== gen || !memoOn()) return;
+    const n = c.an, an = n && (n.text || n.turns.length) ? { text: n.text, src: n.src, via: n.via, at: n.at, ctx: n.ctx, hide: n.hide, next: n.next, turns: n.turns.map(pick) } : null;
+    const r = await XLS.bg('x.memoPut', { key: c.key, rec: { tr: [...c.tr], via: c.via, an } }).catch(() => null); // 存不上不影响用
+    if (r?.up) c.up = r.up;
+    if (r?.asked && c.gen === gen) { asked.add(c.key); showAllAsked(); }
+  }
+  // 打开前先取存下来的：别的标签页里刚问过的也能接上。最多等 2 秒，取不到就用页面上记着的
+  async function recall(c) {
+    if (!c.key || !memoOn() || [...running.keys()].some((a) => cacheOf(a) === c)) return;
+    const r = await Promise.race([XLS.bg('x.memoGet', { key: c.key }).catch(() => null), new Promise((res) => setTimeout(res, 2000))]);
+    if (!(r?.up > (c.up || 0)) || c.gen !== gen) return;
+    for (const [k, v] of r.tr || []) if (!c.tr.has(k)) c.tr.set(k, v);
+    c.via ||= r.via;
+    if (r.an) { c.an = r.an; const t = c.an.turns.at(-1); c.an.last = t && !(t.at < c.an.at) ? t : c.an; }
+    c.up = r.up;
+  }
+  async function loadAsked() {
+    if (!XLS.alive()) return;
+    const k = await XLS.bg('x.memoKeys').catch(() => null);
+    if (Array.isArray(k)) { asked = new Set(k); showAllAsked(); }
+  }
+  // 设置里点了清空：页面上记着的也丢掉，开着的框关上
+  function forget() {
+    gen++; cache.clear(); asked.clear();
+    for (const art of [...running.keys()]) stopRun(art);
+    for (const b of document.querySelectorAll('.xls-an')) { const an = b.closest('article')?.querySelector('xls-xbtns')?.shadowRoot?.querySelector('.an'); b.remove(); an?.classList.remove('on', 'busy'); }
+    showAllAsked();
+  }
+  const ago = (at) => { const h = (Date.now() - at) / 36e5, d = Math.floor(h / 24), n = d || Math.floor(h); return !(h >= 1) ? '' : d ? T(`${n} 天前`, `${n} day${n > 1 ? 's' : ''} ago`) : T(`${n} 小时前`, `${n} hour${n > 1 ? 's' : ''} ago`); };
   const langLabel = (code) => { try { return new Intl.DisplayNames([T('zh-Hans', 'en')], { type: 'language' }).of(code) || code; } catch (e) { return code; } };
   const targetName = () => (XLS.LANGS.find((l) => l.id === settings.targetLang) || XLS.LANGS[0]).name;
   const stop = (e) => { e.stopPropagation(); };
@@ -178,9 +215,13 @@
     }
     const todo = els.filter(needTl);
     if (!todo.length) return;
-    const key = (postId(art) || '') + '|' + settings.targetLang;
-    const c = cache.get(key) || { tr: new Map() };
-    cache.set(key, c);
+    const c = cacheOf(art);
+    if (todo.some((el) => !c.tr.has(el.innerText))) {
+      if (btn.classList.contains('busy')) return;
+      btn.classList.add('busy');
+      await recall(c);
+      btn.classList.remove('busy');
+    }
     const miss = todo.filter((el) => !c.tr.has(el.innerText));
     if (miss.length) {
       btn.classList.add('busy');
@@ -192,6 +233,7 @@
         if (!r) return;
         miss.forEach((el, i) => c.tr.set(el.innerText, r.parts[i]));
         c.via = r.via;
+        save(c);
       } catch (e) {
         showNote(art, T('翻译失败：', 'Translation failed: ') + e.message);
         return;
@@ -309,7 +351,7 @@
       const el = document.createElement('div');
       el.className = 'xls-sec';
       if (!first) el.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px solid rgba(113,118,123,.25)';
-      el.innerHTML = `<div style="display:flex;align-items:flex-start;gap:10px"><button type="button" class="xls-tog" style="all:unset;box-sizing:border-box;flex:1;min-width:0;display:flex;align-items:${first ? 'center' : 'flex-start'};gap:6px;cursor:pointer;${first ? GREY : 'font-weight:600'}">${CHEV}<span style="min-width:0;overflow-wrap:anywhere"></span></button>${first ? `<span class="xls-x" title="${T('关掉', 'Close')}" style="cursor:pointer;${GREY}">✕</span>` : ''}</div><div class="xls-body" style="margin-top:6px"></div>`;
+      el.innerHTML = `<div style="display:flex;align-items:flex-start;gap:10px"><button type="button" class="xls-tog" style="all:unset;box-sizing:border-box;flex:1;min-width:0;display:flex;align-items:${first ? 'center' : 'flex-start'};gap:6px;cursor:pointer;${first ? GREY : 'font-weight:600'}">${CHEV}<span style="min-width:0;overflow-wrap:anywhere"></span></button>${first ? `<button type="button" class="xls-redo" title="${T('重新分析一次（问过的都留着）', 'Explain it again (your questions stay)')}" aria-label="${T('重新分析一次', 'Explain it again')}" style="all:unset;display:none;cursor:pointer;${GREY};font-size:17px;line-height:18px">↻</button><span class="xls-x" title="${T('关掉', 'Close')}" style="cursor:pointer;${GREY}">✕</span>` : ''}</div><div class="xls-body" style="margin-top:6px"></div>`;
       const tog = el.querySelector('.xls-tog'), label = tog.querySelector('span'), body = el.querySelector('.xls-body');
       const sec = {
         el, rec,
@@ -334,7 +376,7 @@
       secs.push(sec); list.append(el);
       return sec;
     }
-    const answerHtml = (t) => md(t.a) + srcHtml(t.src) + (t.stopped ? noteHtml(T('（停在这里了）', '(stopped here)')) : '') + (t.via && t.via !== c.an?.via ? `<div style="${GREY};margin-top:4px">${esc(t.via)}</div>` : '');
+    const answerHtml = (t) => md(t.a) + srcHtml(t.src) + (t.stopped ? noteHtml(T('（停在这里了）', '(stopped here)')) : '') + (() => { const l = [t.via && t.via !== c.an?.via ? t.via : '', ago(t.at)].filter(Boolean).join(' · '); return l ? `<div style="${GREY};margin-top:4px">${esc(l)}</div>` : ''; })();
     const fail = (t, plain) => { errEl.textContent = t; errEl.hidden = !t; errEl.style.color = plain ? 'rgb(113,118,123)' : 'rgb(244,33,46)'; };
     const size = () => { input.style.height = '28px'; input.style.height = Math.min(160, Math.max(28, input.scrollHeight)) + 'px'; };
     // 灰字：回答写完后让后台猜一句「下一问」，两三秒后出来。按 Tab（或 →）才变成框里的字，不会自己发出去
@@ -344,9 +386,10 @@
       an.last = rec; rec.next = '';
       if (settings?.xAskNext === false || !route || !an.ctx) return;
       try {
-        const r = await XLS.bg('x.askNext', { route, ctx: an.ctx, an: an.text, turns: an.turns.map((t) => ({ q: t.q, a: t.a })) });
+        const r = await XLS.bg('x.askNext', { route, ctx: an.ctx, an: an.text, turns: an.turns.map((t) => ({ q: t.q, a: t.a, at: t.at })) });
         rec.next = r?.text || '';
       } catch (e) { return; } // 猜不出就还是「接着问…」
+      if (rec.next) save(c);
       if (an.last === rec) c.repaint(); // 这期间可能关了又打开：画现在开着的那个框
     }
     const nextOf = () => {
@@ -391,19 +434,19 @@
       if (!q || !an || running.has(art)) return;
       fail('');
       if (!XLS.alive()) { fail(GONE()); return; }
-      const turn = { q, a: '', via: '' }, was = secs.map((x) => !!x.rec.hide);
+      const turn = { q, a: '', via: '', at: Date.now() }, was = secs.map((x) => !!x.rec.hide);
       for (const x of secs) x.fold(true);
       const sec = section(turn);
       sec.title(q);
       sec.html(noteHtml(T('正在想…', 'Thinking…')));
-      const keep = (extra) => { Object.assign(turn, extra); an.turns.push(turn); an.last = turn; sec.html(answerHtml(turn)); openAsk(); };
+      const keep = (extra) => { Object.assign(turn, extra); an.turns.push(turn); an.last = turn; save(c); sec.html(answerHtml(turn)); openAsk(); };
       // 没答成：问题放回输入框（这期间又打了字就接在后面），前面的恢复原样
       const undo = () => {
         sec.el.remove(); secs.splice(secs.indexOf(sec), 1);
         secs.forEach((x, i) => x.fold(was[i]));
         setText([q, input.value.trim()].filter(Boolean).join('\n'));
       };
-      const ok = stream(art, box, { ask: q, an: an.text, ...(an.ctx ? { ctx: an.ctx } : postMsg(art)), turns: an.turns.map((t) => ({ q: t.q, a: t.a })), langName: targetName() }, {
+      const ok = stream(art, box, { ask: q, at: turn.at, an: an.text, ...(an.ctx ? { ctx: an.ctx } : postMsg(art)), turns: an.turns.map((t) => ({ q: t.q, a: t.a, at: t.at })), langName: targetName() }, {
         text: (t, via, note, find) => sec.html(noteHtml(note) + md(t) + noteHtml(find || (t ? '' : T('正在想…', 'Thinking…')))),
         done: (m) => { if (m.ctx) an.ctx = m.ctx; keep({ a: m.text, src: m.src, via: m.via }); guess(turn, m.route); },
         stop: (t, via) => { if (t.trim()) keep({ a: t.trim(), via, stopped: true }); else undo(); if (!box.isConnected) btn.classList.remove('on'); }, // 框没了（关掉，或 X 重画了帖子）：再点「问」还在
@@ -460,10 +503,26 @@
   const anTitle = (via, more = '') => T(`帖子分析 · ${via}${more}`, `Post explained · ${via}${more}`);
   const postMsg = (art) => ({ post: { ...readPost(art), parent: parentPost(art) }, id: postId(art) });
   function cacheOf(art) {
-    const key = (postId(art) || '') + '|' + settings.targetLang;
-    const c = cache.get(key) || { tr: new Map() };
+    const id = postId(art) || '', key = id + '|' + settings.targetLang;
+    const c = cache.get(key) || { key: id && key, gen, tr: new Map() };
     cache.set(key, c);
     return c;
+  }
+  // 先取存下来的再打开；取的时候又点一下不算
+  const opening = new WeakSet();
+  async function reopen(art, fn) {
+    if (opening.has(art)) return;
+    opening.add(art);
+    try { await recall(cacheOf(art)); } finally { opening.delete(art); }
+    if (art.isConnected) fn();
+  }
+  // 分析那段放回框里；标题最右边的 ↻ 是重新分析一次（存下来的可能是好几天前的）
+  function putTop(top, art, btn, an) {
+    top.title(anTitle(an.via, ago(an.at) && ' · ' + ago(an.at)));
+    top.html(md(an.text) + srcHtml(an.src));
+    const re = top.el.querySelector('.xls-redo');
+    re.style.display = 'inline';
+    re.onclick = (e) => { if (e.isTrusted && !running.has(art) && XLS.alive()) analyze(art, btn, true); };
   }
   const oldTurns = (ui, c) => { for (const t of c.an.turns) { const s = ui.section(t); s.title(t.q); s.html(ui.answerHtml(t)); } };
   // 按住「问」：不分析，直接出输入框，只答用户问的。c.an.text 是空的就表示这条还没分析过
@@ -475,7 +534,7 @@
       const c = cacheOf(art);
       c.an ||= { text: '', via: '', ctx: null, turns: [] };
       const ui = chatBox(art, btn, c);
-      if (c.an.text) { const top = ui.section(c.an, true); top.title(anTitle(c.an.via)); top.html(md(c.an.text) + srcHtml(c.an.src)); } else {
+      if (c.an.text) { putTop(ui.section(c.an, true), art, btn, c.an); } else {
         const head = document.createElement('div');
         head.style.cssText = 'display:flex;justify-content:space-between;' + GREY;
         head.innerHTML = `<span>${T('问这条帖子', 'Ask about this post')}</span><span class="xls-x" title="${T('关掉', 'Close')}" style="cursor:pointer">✕</span>`;
@@ -489,29 +548,32 @@
     input.focus({ preventScroll: true });
     input.scrollIntoView({ block: 'nearest' });
   }
-  function analyze(art, btn) {
+  function toggleAn(art, btn) {
     const old = art.querySelector('.xls-an');
     if (old || running.has(art)) { stopRun(art); old?.remove(); btn.classList.remove('on', 'busy'); return; }
+    reopen(art, () => analyze(art, btn));
+  }
+  function analyze(art, btn, again) {
     const c = cacheOf(art), was = c.an;
     if (!was?.text && !XLS.alive()) return;
     const ui = chatBox(art, btn, c);
     btn.classList.add('on');
-    if (was?.text) { // 分析过：连同问过的一起放回来
-      const top = ui.section(was, true);
-      top.title(anTitle(was.via)); top.html(md(was.text) + srcHtml(was.src));
+    if (was?.text && !again) { // 分析过：连同问过的一起放回来
+      putTop(ui.section(was, true), art, btn, was);
       oldTurns(ui, c);
       ui.openAsk();
       return;
     }
     const rec = {}, top = ui.section(rec, true);
     top.title(anTitle(T('分析中…', 'Working on it…')));
-    if (was) { for (const t of was.turns) t.hide = true; oldTurns(ui, c); } // 只问过、没分析过：问过的收在下面
+    if (was) { for (const t of was.turns) t.hide = true; oldTurns(ui, c); } // 只问过没分析过，或重新分析：问过的收在下面
     const drop = () => { ui.box.remove(); btn.classList.remove('on', 'busy'); };
     const ok = stream(art, ui.box, { ...postMsg(art), langName: targetName() }, {
       text: (t, via, note, find) => { top.title(anTitle(via || T('分析中…', 'Working on it…'), T(' · 生成中…', ' · writing…'))); top.html(noteHtml(note) + md(t) + noteHtml(find)); },
       done: (m) => {
-        c.an = Object.assign(rec, { turns: [], ...c.an, text: m.text, src: m.src, via: m.via, ctx: m.ctx, hide: rec.hide });
-        top.title(anTitle(m.via)); top.html(md(m.text) + srcHtml(m.src));
+        c.an = Object.assign(rec, { turns: [], ...c.an, text: m.text, src: m.src, via: m.via, ctx: m.ctx, at: Date.now(), hide: rec.hide });
+        save(c);
+        putTop(top, art, btn, c.an);
         ui.openAsk();
         ui.guess(rec, m.route);
       },
@@ -544,7 +606,7 @@
         const eat = (ev) => { ev.preventDefault(); ev.stopImmediatePropagation(); };
         const up = () => { removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true); setTimeout(() => removeEventListener('click', eat, true), 60); };
         addEventListener('click', eat, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
-        askPost(art, btn);
+        if (art.querySelector('.xls-an')) askPost(art, btn); else reopen(art, () => askPost(art, btn));
       }, HOLD);
     });
     ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) => btn.addEventListener(n, off));
@@ -804,7 +866,7 @@
       const dl = sr.querySelector('.dl');
       dl.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) downloadPost(art, dl); });
       dl.addEventListener('pointerenter', () => { const id = postId(art); if (id && XLS.alive()) XLS.bg('x.media', { post: {}, id }).catch(() => {}); }); // 鼠标移上来就先去取地址
-      an.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) analyze(art, an); });
+      an.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) toggleAn(art, an); });
       holdToAsk(an, art);
       ['pointerdown', 'mousedown', 'mouseup', 'pointerup'].forEach((t) => host.addEventListener(t, stop));
     }
@@ -827,7 +889,23 @@
     const dlb = host.shadowRoot.querySelector('.dl');
     dlb.hidden = !hasMedia(art);
     showDl(art, dlb);
+    showAsked(art, host.shadowRoot.querySelector('.an'));
   }
+  function showAsked(art, btn) {
+    const has = asked.has((postId(art) || '') + '|' + settings.targetLang);
+    if (btn.classList.contains('has') === has) return;
+    btn.classList.toggle('has', has);
+    btn.xlsTip ||= btn.title;
+    btn.title = has ? T('问过了，点开接着看', 'You asked about this. Click to pick up where you left off') : btn.xlsTip;
+  }
+  const showAllAsked = () => {
+    for (const art of allPosts()) {
+      const h = art.querySelector('xls-xbtns');
+      if (h && h.dataset.gen === GEN && h.shadowRoot) showAsked(art, h.shadowRoot.querySelector('.an'));
+    }
+  };
+  loadAsked();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAsked(); }); // 别的标签页里可能刚问过
 
   // ---------- 「改」 ----------
   // 2026-12-14 看的真实页面：回复框、回复弹窗、主页发帖框都是 <form> 里的 <textarea>，外层或里层有 data-composer；

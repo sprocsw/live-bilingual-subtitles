@@ -26,6 +26,8 @@ If a video plays in a browser tab, click **Sub** for dual subtitles. On X thereâ
 
 When a question needs it, Ask searches the web first and lists its sources. It also suggests your next question in gray; press Tab to use it. You can turn off either one in the settings.
 
+Posts you've asked about or translated are remembered for 30 days after you last open them, so you can come back and keep asking without paying again. They're saved only in your browser. In the settings you can change how long, delete them all, or turn saving off.
+
 Fix and EN only change the text in the box. **They never post for you.** Subtitles you've already made are kept on your computer, so watching again costs nothing, and you can export them as SRT.
 
 **Tested on real pages:** YouTube, X, Bilibili, TED, CNN, BBC and Twitch live streams. DRM video like Netflix isnâ€™t supported.

@@ -8,18 +8,33 @@ export const askRules = (langName, direct) => (direct ? '回答的时候：' : '
 
 const ASK_KEEP = 12, ASK_DROP = 6; // 问答多于 12 轮就丢掉最早的，一次丢 6 轮（每次丢 1 轮的话，开头每次都变，缓存全白费）
 const put = (q) => `${q}\n\n（照前面的要求直接回答，一般不超过 250 字。）`;
+// 隔了几天接着问：第一条里写的「今天」是当时的日期，换了一天就在那一问前面补一句，免得把旧股价、旧新闻当成现在的。
+// 只看每一问自己的时间，同一问每次补的都一样，不影响缓存
+const dayText = (d) => `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+function stamper(start) {
+  let day = start && new Date(start);
+  return (at) => {
+    if (!at || !day) return '';
+    const d = new Date(at), was = dayText(day);
+    if (dayText(d) === was) return '';
+    if (d < day) return `（这一问是 ${dayText(d)}问的，回答里的价格、新闻是那时候的。）\n`; // 后来重新分析过
+    day = d;
+    return `（现在是 ${dayText(d)}。前面的内容是 ${was}或更早的，价格、新闻、进展可能已经变了，不要当成现在的。）\n`;
+  };
+}
 // 帖子 → 分析 → 前面的问答 → 最后一句（last：新问题，或猜下一问的要求）。
 // 没分析过、按住「问」直接问的：帖子内容后面没有分析，第一个问题就并进第一条里（两条 user 挨着，有的接口不收）
-function chat({ an, turns = [] }, ctx, last) {
+function chat({ an, turns = [] }, ctx, last, at) {
+  const stamp = stamper(ctx.at);
   const drop = Math.max(0, Math.ceil((turns.length - ASK_KEEP) / ASK_DROP)) * ASK_DROP;
   const more = [
     ...(an ? [{ role: 'assistant', content: an }] : []),
-    ...turns.slice(drop).flatMap((t) => [{ role: 'user', content: put(t.q) }, { role: 'assistant', content: t.a }]),
-    { role: 'user', content: last },
+    ...turns.slice(drop).flatMap((t) => [{ role: 'user', content: stamp(t.at) + put(t.q) }, { role: 'assistant', content: t.a }]),
+    { role: 'user', content: stamp(at) + last },
   ];
   return an ? { prompt: ctx.prompt, more } : { prompt: `${ctx.prompt}\n\n读者的问题：${more[0].content}`, more: more.slice(1) };
 }
-export const askChat = (msg, ctx) => chat(msg, ctx, put(msg.ask));
+export const askChat = (msg, ctx) => chat(msg, ctx, put(msg.ask), msg.at);
 
 // 猜下一问：回答写完后单独问一次，让模型换成读者的角色。
 // 2026-12-25 试过让它在回答末尾顺手带一句：它还当自己是讲解的人，专挑边角的词出题（马斯克说 69% 的民调是假的，它问「为什么喜欢 69」；

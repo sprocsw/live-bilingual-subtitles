@@ -5,6 +5,7 @@ import { copyText } from './x-copy.js';
 import { mediaPlan, mediaUrlOk } from './x-media.js';
 import { plan, newer, seriesOf, priceTable } from './model-up.js';
 import { canWeb, fillWeb, toResponses, toGemini, collector } from './x-web.js';
+import * as memo from './x-memo.js';
 import { askRules, askChat, guessChat, cleanGuess } from './next-ask.js';
 import { editPrompt, askEditPrompt, shortenPrompt, cleanEdit, xLen, X_MAX, EDIT_LANGS } from './x-edit.js';
 // 后台：字幕缓存（IndexedDB）、用量统计、给 WebSocket 握手加鉴权头（declarativeNetRequest）
@@ -1067,7 +1068,7 @@ async function xAnalyzePrompt({ post, id, langName }, direct) {
     `1. 一句话概括：这条帖子在说什么。\n2. 背景：涉及的人物、机构、事件和来龙去脉（你确定知道的、或者查到的才写；不确定的明确说"不确定"，不要编）。\n` +
     `3. 要点与立场：作者的核心观点、态度、潜台词；如果是回复或引用，说清楚对方说了什么（内容在图里就先把图里的话讲明白）、在回应谁、分歧在哪。\n4. 值得注意：可能的夸大、误导、遗漏或需要核实的说法；对读者有什么影响。\n` +
     `简洁、有信息量，总共不超过 400 字；用小标题和短列表，不要客套话。\n\n${askRules(langName)}\n\n` + xPostText({ ...post, pics: pics.note });
-  return { prompt, images: pics.urls, text: xPostText({ ...post, pics: '' }) };
+  return { prompt, images: pics.urls, text: xPostText({ ...post, pics: '' }), at: Date.now() };
 }
 // 流式回复（SSE）：一段一段读出 {event, data}
 async function* sseEvents(res, signal) {
@@ -1512,7 +1513,18 @@ const upAct = ({ act, line, from, to }) => upTurn(async () => {
   return up;
 });
 
+// ---------------- X 帖子的记录（x-memo.js）：多少天没打开就自动清理，默认 30 天 ----------------
+const memoDays = async () => (await chrome.storage.local.get('settings')).settings?.xMemoDays ?? memo.MEMO_DAYS;
+// 后台每次醒来最多清一次。「不保存」由设置页当场清空，这里不管（免得选错了一下全没了）
+memoDays().then((d) => (d > 0 ? memo.prune(d) : 0)).catch(() => {});
+const memoOn = async (sender) => { const d = sender?.tab?.incognito ? 0 : await memoDays(); return d > 0 ? d : 0; }; // 无痕窗口里不存也不取
+
 const handlers = {
+  'x.memoGet': async ({ key }, sender) => { const d = await memoOn(sender); return d ? memo.get(key, d) : null; },
+  'x.memoPut': async ({ key, rec }, sender) => { const d = await memoOn(sender); return d ? memo.put(key, rec, d) : null; },
+  'x.memoKeys': async (_, sender) => { const d = await memoOn(sender); return d ? memo.askedKeys(d) : []; },
+  'x.memoStat': async () => memo.stat(await memoDays()),
+  'x.memoClear': async () => { await memo.clear(); await chrome.storage.local.set({ xMemoCleared: Date.now() }); }, // 已经打开的 X 页面看到这个，把手里的也丢掉
   'models.check': ({ force }) => modelCheck(!!force),
   'models.act': (msg) => upAct(msg),
   'x.translate': (msg) => xTranslate(msg),
