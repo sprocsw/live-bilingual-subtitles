@@ -239,13 +239,17 @@
   const showNote = (art, msg, ok = false) => showBox(art, `<span style="color:${ok ? 'rgb(113,118,123)' : 'rgb(244,33,46)'}">${esc(msg)}</span> <span class="xls-x" style="cursor:pointer;float:right;color:rgb(113,118,123)">✕</span>`, 'xls-note');
   // 简单的 Markdown：标题、粗体、列表、段落
   function md(t) {
-    return esc(t).split('\n').map((l) => {
+    const links = [];
+    const link = (_, name, url) => `\u0000${links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:rgb(29,155,240);text-decoration:none">${name}</a>`) - 1}\u0000`;
+    return esc(t).replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s()"'<>]+)\)/g, link).split('\n').map((l) => {
       l = l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*(?![*\w])/g, '$1<i>$2</i>').replace(/`([^`]+)`/g, '<code style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em;background:rgba(113,118,123,.2);border-radius:4px;padding:1px 4px">$1</code>');
       if (/^#{1,6}\s/.test(l)) return `<div style="font-weight:700;margin:8px 0 2px">${l.replace(/^#+\s*/, '')}</div>`;
       if (/^\s*[-*•]\s/.test(l)) return `<div style="padding-left:1.1em;text-indent:-.8em">• ${l.replace(/^\s*[-*•]\s/, '')}</div>`;
       return l.trim() ? `<div>${l}</div>` : '<div style="height:6px"></div>';
-    }).join('');
+    }).join('').replace(/\u0000(\d+)\u0000/g, (_, i) => links[i]);
   }
+  // 联网查过的：最下面一行小字列出处，点开是原网页
+  const srcHtml = (src) => (src?.length ? `<div class="xls-src" style="color:rgb(113,118,123);font-size:13px;margin-top:6px;overflow-wrap:anywhere">${src[0].seen ? T('查到的网页：', 'Pages found: ') : T('来源：', 'Sources: ')}${src.filter((s) => /^https?:\/\//.test(s.url)).map((s) => `<a href="${esc(s.url)}" title="${esc(s.title || s.url)}" target="_blank" rel="noopener noreferrer" style="color:rgb(29,155,240);text-decoration:none">${esc(s.host)}</a>`).join(' · ')}</div>` : '');
   // 正在生成的分析或回答：帖子 → { port, onStop }；关掉分析框就断开，后台停止生成
   const running = new Map();
   function stopRun(art) {
@@ -255,25 +259,26 @@
     try { r.port.disconnect(); } catch (e) {}
     r.onStop?.();
   }
-  // 让后台边生成边发回来。on.text(到目前为止的字, 用的模型, 换家说明)、on.done(结果)、on.fail(原因)、on.stop()（用户停的，或框没了）
+  // 让后台边生成边发回来。on.text(到目前为止的字, 用的模型, 换家说明, 正在查什么)、on.done(结果)、on.fail(原因)、on.stop()（用户停的，或框没了）
   function stream(art, box, msg, on) {
     let port;
     try { port = chrome.runtime.connect({ name: 'xls-xanalyze' }); } catch (e) { return false; }
     const run = { port };
     running.set(art, run);
-    let via = '', text = '', note = '', timer = 0;
+    let via = '', text = '', note = '', find = '', timer = 0;
     const paint = () => {
       timer = 0;
       if (running.get(art) !== run) return;
-      if (!box.isConnected) stopRun(art); else on.text(text, via, note);
+      if (!box.isConnected) stopRun(art); else on.text(text, via, note, find);
     };
     const later = () => { if (!timer) timer = setTimeout(paint, 60); };
     const finish = () => { clearTimeout(timer); timer = 0; running.delete(art); try { port.disconnect(); } catch (e) {} };
     run.onStop = () => { clearTimeout(timer); timer = 0; on.stop(text, via); };
     port.onMessage.addListener((m) => {
       if (running.get(art) !== run) return;
-      if (m.type === 'start') { via = m.via; text = ''; note = m.after ? T(`${m.after.replace(/ ?[（(].*$/, '')}没成功，改用 ${m.via}`, `${m.after.replace(/ ?[（(].*$/, '')} didn’t work, using ${m.via}`) : ''; later(); }
-      else if (m.type === 'delta') { text += m.text; later(); }
+      if (m.type === 'start') { via = m.via; text = ''; find = ''; note = m.after ? T(`${m.after.replace(/ ?[（(].*$/, '')}没成功，改用 ${m.via}`, `${m.after.replace(/ ?[（(].*$/, '')} didn’t work, using ${m.via}`) : ''; later(); }
+      else if (m.type === 'delta') { text += m.text; find = ''; later(); }
+      else if (m.type === 'search') { if (m.reset) text = ''; find = m.q ? T(`正在网上查：${m.q}`, `Searching the web: ${m.q}`) : T('正在网上查…', 'Searching the web…'); later(); }
       else if (m.type === 'done') { finish(); on.done(m); }
       else if (m.type === 'error') { finish(); on.fail(m.error); }
     });
@@ -292,10 +297,10 @@
     const box = showBox(art, `<div class="xls-secs"></div><div class="xls-err" role="status" style="color:rgb(244,33,46);font-size:13px;margin-top:8px" hidden></div>
       <div class="xls-ask" style="display:none;align-items:flex-end;margin-top:12px;padding:5px 5px 5px 14px;gap:4px;border:1px solid rgba(113,118,123,.45);border-radius:20px">
         <textarea rows="1" maxlength="4000" style="all:unset;flex:1;min-width:0;box-sizing:border-box;height:28px;max-height:160px;padding:3px 0;overflow-y:auto;font:15px/22px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;cursor:text"></textarea>
-        <button type="button" class="xls-og" title="${T('换回改之前的', 'Go back to what you wrote')}" style="all:unset;flex:none;height:28px;min-width:28px;box-sizing:border-box;padding:0 5px;border-radius:14px;text-align:center;font:600 14px/28px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;cursor:pointer;color:rgb(113,118,123);display:none">${T('原', 'Undo')}</button><button type="button" class="xls-fix" title="${T('把问题改清楚：改错别字、去口头禅，不会发出去', 'Make the question clearer: fix typos and drop filler words. It won’t be sent')}" style="all:unset;flex:none;height:28px;min-width:28px;box-sizing:border-box;padding:0 5px;border-radius:14px;text-align:center;font:600 14px/28px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;cursor:pointer;color:rgb(29,155,240)">${T('改', 'Fix')}</button>
+        <button type="button" class="xls-og" title="${T('换回改之前的', 'Go back to what you wrote')}" style="all:unset;flex:none;height:28px;min-width:28px;box-sizing:border-box;padding:0 5px;border-radius:14px;text-align:center;font:600 14px/28px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;cursor:pointer;color:rgb(113,118,123);display:none">${T('原', 'Undo')}</button><button type="button" class="xls-fix" title="${T('把问题改清楚：改错别字、去口头禅，不会发出去', 'Make the question clearer: fix typos and drop filler words. It won’t be sent')}" style="all:unset;flex:none;height:28px;min-width:28px;box-sizing:border-box;padding:0 5px;border-radius:14px;text-align:center;font:600 14px/28px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;cursor:pointer;color:rgb(29,155,240)">${T('改', 'Fix')}</button><button type="button" class="xls-to" style="all:unset;flex:none;height:28px;min-width:28px;box-sizing:border-box;padding:0 5px;border-radius:14px;text-align:center;font:600 14px/28px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;cursor:pointer;color:rgb(29,155,240)"></button>
         <button type="button" class="xls-send" style="all:unset;flex:none;width:28px;height:28px;border-radius:50%;background:rgb(29,155,240);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer"></button></div>`);
     const $ = (q) => box.querySelector(q);
-    const list = $('.xls-secs'), row = $('.xls-ask'), input = $('textarea'), send = $('.xls-send'), fix = $('.xls-fix'), og = $('.xls-og'), errEl = $('.xls-err');
+    const list = $('.xls-secs'), row = $('.xls-ask'), input = $('textarea'), send = $('.xls-send'), fix = $('.xls-fix'), og = $('.xls-og'), toBtn = $('.xls-to'), errEl = $('.xls-err');
     // 在框里打字、粘贴，别让 X 当成对帖子的操作（回车会打开帖子）
     ['keydown', 'keypress', 'keyup', 'paste', 'copy', 'cut', 'pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach((t) => box.addEventListener(t, stop));
     const secs = [];
@@ -329,25 +334,47 @@
       secs.push(sec); list.append(el);
       return sec;
     }
-    const answerHtml = (t) => md(t.a) + (t.stopped ? noteHtml(T('（停在这里了）', '(stopped here)')) : '') + (t.via && t.via !== c.an?.via ? `<div style="${GREY};margin-top:4px">${esc(t.via)}</div>` : '');
+    const answerHtml = (t) => md(t.a) + srcHtml(t.src) + (t.stopped ? noteHtml(T('（停在这里了）', '(stopped here)')) : '') + (t.via && t.via !== c.an?.via ? `<div style="${GREY};margin-top:4px">${esc(t.via)}</div>` : '');
     const fail = (t, plain) => { errEl.textContent = t; errEl.hidden = !t; errEl.style.color = plain ? 'rgb(113,118,123)' : 'rgb(244,33,46)'; };
     const size = () => { input.style.height = '28px'; input.style.height = Math.min(160, Math.max(28, input.scrollHeight)) + 'px'; };
+    // 灰字：回答写完后让后台猜一句「下一问」，两三秒后出来。按 Tab（或 →）才变成框里的字，不会自己发出去
+    // rec：刚写完的那段（分析或一轮问答）。猜的时候读者已经问了别的，就用不上了
+    async function guess(rec, route) {
+      const an = c.an;
+      an.last = rec; rec.next = '';
+      if (settings?.xAskNext === false || !route || !an.ctx) return;
+      try {
+        const r = await XLS.bg('x.askNext', { route, ctx: an.ctx, an: an.text, turns: an.turns.map((t) => ({ q: t.q, a: t.a })) });
+        rec.next = r?.text || '';
+      } catch (e) { return; } // 猜不出就还是「接着问…」
+      if (an.last === rec) c.repaint(); // 这期间可能关了又打开：画现在开着的那个框
+    }
+    const nextOf = () => {
+      if (settings?.xAskNext === false || running.has(art) || !c.an) return '';
+      const n = c.an.last?.next || '';
+      return c.an.turns.some((t) => t.q === n) ? '' : n;
+    };
+    const takeNext = () => { const n = nextOf(); if (!n || input.value) return false; fail(''); return putText(input, n); };
     function sync() {
+      const next = nextOf();
+      input.placeholder = next || (c.an?.turns.length ? T('继续问…', 'Ask something else…') : c.an?.text ? T('接着问…', 'Ask a follow-up…') : T('想问这条帖子什么？', 'What do you want to know about this post?'));
       const busy = running.has(art), can = busy || !!input.value.trim();
       send.innerHTML = busy ? HALT : SEND;
       send.title = busy ? T('停止', 'Stop') : T('发送（回车）', 'Send (Enter)');
       send.setAttribute('aria-label', send.title);
       send.setAttribute('aria-disabled', String(!can));
       send.style.opacity = can ? '1' : '.4';
-      fix.style.opacity = input.value.trim() ? '1' : '.4';
+      fix.style.opacity = toBtn.style.opacity = input.value.trim() ? '1' : '.4';
+      const to = editTo(); // 「英」：语言和回复框的那个用同一个设置，选「不显示」就没有
+      toBtn.style.display = to ? '' : 'none';
+      if (to) { toBtn.textContent = TO_LANGS()[to][0]; toBtn.title = T(`改清楚并写成${TO_LANGS()[to][1]}，不会发出去`, `Make it clearer and write it in ${TO_LANGS()[to][1]}. It won’t be sent`); }
       const e = c.an?.edit; // 「原」只在框里还是改好的那版时出现：又动过字就收起来，免得点了丢掉新改的
       og.style.display = e && e.to === input.value ? '' : 'none';
       btn.classList.toggle('busy', busy);
     }
-    const setText = (v) => { input.value = v; if (c.an) c.an.draft = v; size(); sync(); };
+    const setText = (v) => { input.value = v; if (c.an) c.an.draft = v; sync(); size(); };
     function openAsk() {
       row.style.display = 'flex';
-      input.placeholder = c.an.turns.length ? T('继续问…', 'Ask something else…') : c.an.text ? T('接着问…', 'Ask a follow-up…') : T('想问这条帖子什么？', 'What do you want to know about this post?');
       input.setAttribute('aria-label', c.an.text ? T('接着这条分析提问', 'Ask a follow-up about this post') : T('就这条帖子提问', 'Ask about this post'));
       setText(c.an.draft || '');
     }
@@ -369,7 +396,7 @@
       const sec = section(turn);
       sec.title(q);
       sec.html(noteHtml(T('正在想…', 'Thinking…')));
-      const keep = (extra) => { Object.assign(turn, extra); an.turns.push(turn); sec.html(answerHtml(turn)); openAsk(); };
+      const keep = (extra) => { Object.assign(turn, extra); an.turns.push(turn); an.last = turn; sec.html(answerHtml(turn)); openAsk(); };
       // 没答成：问题放回输入框（这期间又打了字就接在后面），前面的恢复原样
       const undo = () => {
         sec.el.remove(); secs.splice(secs.indexOf(sec), 1);
@@ -377,8 +404,8 @@
         setText([q, input.value.trim()].filter(Boolean).join('\n'));
       };
       const ok = stream(art, box, { ask: q, an: an.text, ...(an.ctx ? { ctx: an.ctx } : postMsg(art)), turns: an.turns.map((t) => ({ q: t.q, a: t.a })), langName: targetName() }, {
-        text: (t, via, note) => sec.html(noteHtml(note) + (t ? md(t) : noteHtml(T('正在想…', 'Thinking…')))),
-        done: (m) => { if (m.ctx) an.ctx = m.ctx; keep({ a: m.text, via: m.via }); },
+        text: (t, via, note, find) => sec.html(noteHtml(note) + md(t) + noteHtml(find || (t ? '' : T('正在想…', 'Thinking…')))),
+        done: (m) => { if (m.ctx) an.ctx = m.ctx; keep({ a: m.text, src: m.src, via: m.via }); guess(turn, m.route); },
         stop: (t, via) => { if (t.trim()) keep({ a: t.trim(), via, stopped: true }); else undo(); if (!box.isConnected) btn.classList.remove('on'); }, // 框没了（关掉，或 X 重画了帖子）：再点「问」还在
         fail: (e) => { undo(); fail(e ? T('没答成：', 'Couldn’t answer: ') + e : XLS.alive() ? T('中断了，再发一次试试', 'Interrupted. Send it again') : GONE()); },
       });
@@ -386,23 +413,24 @@
       setText('');
       bringUp(sec.el);
     }
-    // 「改」：把问题理顺，换进框里，不发出去
+    // 「改」：把问题理顺，换进框里，不发出去；「英」（to）：同时写成外文
     let fixing = false;
-    async function polish() {
-      const from = input.value, an = c.an;
+    async function polish(to = '') {
+      const from = input.value, an = c.an, b = to ? toBtn : fix;
+      const label = to ? T(`「${TO_LANGS()[to][0]}」`, `“${TO_LANGS()[to][0]}”`) : T('「改」', '“Fix”');
       if (fixing || !an) return;
-      if (!from.trim()) { fail(T('先写点东西，再点「改」', 'Write something first, then click “Fix”'), true); return; }
+      if (!from.trim()) { fail(T(`先写点东西，再点${label}`, `Write something first, then click ${label}`), true); return; }
       if (!XLS.alive()) { fail(GONE()); return; }
       fail(''); fixing = true;
-      const blink = fix.animate([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], { duration: 1000, iterations: Infinity });
+      const blink = b.animate([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], { duration: 1000, iterations: Infinity });
       try {
         const last = an.turns[an.turns.length - 1];
-        const r = await XLS.bg('x.askEdit', { text: from, post: an.ctx?.text || readPost(art).text || '', last: last ? `问：${last.q}\n答：${last.a}` : an.text });
+        const r = await XLS.bg('x.askEdit', { text: from, post: an.ctx?.text || readPost(art).text || '', last: last ? `问：${last.q}\n答：${last.a}` : an.text, to });
         if (!r) throw new Error(GONE());
         if (!input.isConnected || !input.value.trim()) return; // 已经发出去或关掉了
-        if (input.value !== from) { fail(T('改的时候你又动了字，没有替换。再点一次「改」', 'You changed the text while it was working, so nothing was replaced. Click “Fix” again'), true); return; }
+        if (input.value !== from) { fail(T(`改的时候你又动了字，没有替换。再点一次${label}`, `You changed the text while it was working, so nothing was replaced. Click ${label} again`), true); return; }
         const via = r.switched ? T('首选的线路没成功，这次用的是 ', 'Your first choice didn’t work, so this came from ') + r.via : '';
-        if (r.text === from.trim()) { fail([T('已经很清楚了，没有要改的', 'This is already clear, nothing to change'), via].filter(Boolean).join(T('。', '. ')), true); return; }
+        if (r.text === from.trim()) { fail([to ? T(`已经是通顺的${TO_LANGS()[to][1]}，没有要改的`, `This already reads well in ${TO_LANGS()[to][1]}, nothing to change`) : T('已经很清楚了，没有要改的', 'This is already clear, nothing to change'), via].filter(Boolean).join(T('。', '. ')), true); return; }
         const prev = an.edit; // 连着改两次：「原」换回最早那版
         if (!putText(input, r.text)) { fail(T('没能写进输入框，再试一次', 'Couldn’t write to the text box, try again')); return; }
         an.edit = { from: prev && prev.to === from ? prev.from : from, to: r.text };
@@ -411,10 +439,12 @@
       } catch (e) { if (input.isConnected) fail(T('没改成：', 'Couldn’t do it: ') + (e.message || e)); } finally { fixing = false; blink.cancel(); }
     }
     fix.addEventListener('click', (e) => { if (e.isTrusted) polish(); });
+    toBtn.addEventListener('click', (e) => { const to = editTo(); if (e.isTrusted && to) polish(to); });
     og.addEventListener('click', (e) => { const x = c.an?.edit; if (e.isTrusted && x && x.to === input.value) { putText(input, x.from); fail(''); } });
-    input.addEventListener('input', () => { if (c.an) c.an.draft = input.value; size(); sync(); });
+    input.addEventListener('input', () => { if (c.an) c.an.draft = input.value; sync(); size(); });
     // 回车发送，Shift+回车换行；输入法正在选字时的回车不算
     input.addEventListener('keydown', (e) => {
+      if ((e.key === 'Tab' || e.key === 'ArrowRight') && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && e.isTrusted && takeNext()) { e.preventDefault(); return; }
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       if (e.isTrusted) ask();
@@ -422,9 +452,10 @@
     input.addEventListener('focus', () => { row.style.borderColor = 'rgb(29,155,240)'; });
     input.addEventListener('blur', () => { row.style.borderColor = 'rgba(113,118,123,.45)'; });
     row.addEventListener('mousedown', (e) => { if (e.target === row) { e.preventDefault(); input.focus(); } });
-    for (const b of [send, fix, og]) b.addEventListener('mousedown', (e) => e.preventDefault()); // 点按钮不丢输入框的光标
+    for (const b of [send, fix, og, toBtn]) b.addEventListener('mousedown', (e) => e.preventDefault()); // 点按钮不丢输入框的光标
     send.addEventListener('click', (e) => { if (!e.isTrusted) return; if (running.has(art)) stopRun(art); else ask(); });
-    return { box, input, section, openAsk, answerHtml, sync };
+    c.repaint = () => { if (box.isConnected) { sync(); size(); } };
+    return { box, input, section, openAsk, answerHtml, sync, guess };
   }
   const anTitle = (via, more = '') => T(`帖子分析 · ${via}${more}`, `Post explained · ${via}${more}`);
   const postMsg = (art) => ({ post: { ...readPost(art), parent: parentPost(art) }, id: postId(art) });
@@ -444,7 +475,7 @@
       const c = cacheOf(art);
       c.an ||= { text: '', via: '', ctx: null, turns: [] };
       const ui = chatBox(art, btn, c);
-      if (c.an.text) { const top = ui.section(c.an, true); top.title(anTitle(c.an.via)); top.html(md(c.an.text)); } else {
+      if (c.an.text) { const top = ui.section(c.an, true); top.title(anTitle(c.an.via)); top.html(md(c.an.text) + srcHtml(c.an.src)); } else {
         const head = document.createElement('div');
         head.style.cssText = 'display:flex;justify-content:space-between;' + GREY;
         head.innerHTML = `<span>${T('问这条帖子', 'Ask about this post')}</span><span class="xls-x" title="${T('关掉', 'Close')}" style="cursor:pointer">✕</span>`;
@@ -467,7 +498,7 @@
     btn.classList.add('on');
     if (was?.text) { // 分析过：连同问过的一起放回来
       const top = ui.section(was, true);
-      top.title(anTitle(was.via)); top.html(md(was.text));
+      top.title(anTitle(was.via)); top.html(md(was.text) + srcHtml(was.src));
       oldTurns(ui, c);
       ui.openAsk();
       return;
@@ -477,11 +508,12 @@
     if (was) { for (const t of was.turns) t.hide = true; oldTurns(ui, c); } // 只问过、没分析过：问过的收在下面
     const drop = () => { ui.box.remove(); btn.classList.remove('on', 'busy'); };
     const ok = stream(art, ui.box, { ...postMsg(art), langName: targetName() }, {
-      text: (t, via, note) => { top.title(anTitle(via || T('分析中…', 'Working on it…'), T(' · 生成中…', ' · writing…'))); top.html(noteHtml(note) + md(t)); },
+      text: (t, via, note, find) => { top.title(anTitle(via || T('分析中…', 'Working on it…'), T(' · 生成中…', ' · writing…'))); top.html(noteHtml(note) + md(t) + noteHtml(find)); },
       done: (m) => {
-        c.an = Object.assign(rec, { turns: [], ...c.an, text: m.text, via: m.via, ctx: m.ctx, hide: rec.hide });
-        top.title(anTitle(m.via)); top.html(md(m.text));
+        c.an = Object.assign(rec, { turns: [], ...c.an, text: m.text, src: m.src, via: m.via, ctx: m.ctx, hide: rec.hide });
+        top.title(anTitle(m.via)); top.html(md(m.text) + srcHtml(m.src));
         ui.openAsk();
+        ui.guess(rec, m.route);
       },
       stop: drop,
       fail: (e) => { drop(); if (e) showNote(art, T('分析失败：', 'Couldn’t explain this post: ') + e); else if (XLS.alive()) showNote(art, T('分析中断了，再点一次「问」试试', 'Interrupted. Click “Ask” again')); },
@@ -883,7 +915,7 @@
   // 「英」按钮：改顺后写成这种语言（设置里选，空就不显示）。按钮上的字、提示里的名字
   const TO_LANGS = () => ({ en: [T('英', 'EN'), T('英文', 'English')], ja: [T('日', 'JA'), T('日文', 'Japanese')], ko: [T('韩', 'KO'), T('韩文', 'Korean')], 'zh-Hans': [T('中', 'ZH'), T('简体中文', 'Simplified Chinese')], 'zh-Hant': [T('繁', 'ZH-T'), T('繁体中文', 'Traditional Chinese')],
     es: [T('西', 'ES'), T('西班牙文', 'Spanish')], fr: [T('法', 'FR'), T('法文', 'French')], de: [T('德', 'DE'), T('德文', 'German')], pt: [T('葡', 'PT'), T('葡萄牙文', 'Portuguese')], ru: [T('俄', 'RU'), T('俄文', 'Russian')] });
-  const editTo = () => { const v = settings.xEditTo ?? 'en'; return TO_LANGS()[v] ? v : ''; };
+  const editTo = () => { const v = settings?.xEditTo ?? 'en'; return TO_LANGS()[v] ? v : ''; };
   async function runEdit(form, host, to = '') {
     const sr = host.shadowRoot, btn = sr.querySelector(to ? '.tr' : '.ed'), tip = sr.querySelector('.tip');
     const label = to ? T(`「${TO_LANGS()[to][0]}」`, `“${TO_LANGS()[to][0]}”`) : T('「改」', '“Fix”');

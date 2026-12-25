@@ -4,6 +4,8 @@ import { toSentences, secOf } from './la-core.js';
 import { copyText } from './x-copy.js';
 import { mediaPlan, mediaUrlOk } from './x-media.js';
 import { plan, newer, seriesOf, priceTable } from './model-up.js';
+import { canWeb, fillWeb, toResponses, toGemini, collector } from './x-web.js';
+import { askRules, askChat, guessChat, cleanGuess } from './next-ask.js';
 import { editPrompt, askEditPrompt, shortenPrompt, cleanEdit, xLen, X_MAX, EDIT_LANGS } from './x-edit.js';
 // 后台：字幕缓存（IndexedDB）、用量统计、给 WebSocket 握手加鉴权头（declarativeNetRequest）
 
@@ -865,12 +867,13 @@ async function xEdit({ text, context, to = '' }) {
   return { text: out, via: r.via, switched: r.switched, len: xLen(out), was: xLen(draft), max, to, ref: ctx.ref };
 }
 // 「问」下面接着问时的「改」：参考是原帖和最近一段回答，用「改」选的那家模型
-async function xAskEdit({ text, post = '', last = '' }) {
+async function xAskEdit({ text, post = '', last = '', to = '' }) {
   const draft = String(text || '').trim();
   if (!draft) throw new Error(T('输入框是空的', 'The box is empty'));
+  if (to && !EDIT_LANGS[to]) to = '';
   const context = [post && `帖子：\n${post.slice(0, 1800)}`, last && `我刚看完的回答：\n${last.slice(0, 1800)}`].filter(Boolean).join('\n\n');
-  const r = await xRun('ed', askEditPrompt({ draft, context }), [], { maxTokens: 4000, effort: 'low' });
-  return { text: cleanEdit(r.text, draft), via: r.via, switched: r.switched };
+  const r = await xRun('ed', askEditPrompt({ draft, context, to }), [], { maxTokens: 4000, effort: 'low' });
+  return { text: cleanEdit(r.text, draft, !!to), via: r.via, switched: r.switched };
 }
 // 「改」的参考：回复主帖只带主帖；回复评论带这条评论和主帖。中间的楼层、视频都不带
 // 页面认不出主帖（时间线上的弹窗）时，用 FxTwitter 顺着"回复的是哪条"往上找，最多 8 层
@@ -1045,7 +1048,7 @@ async function xParentFill(post, id) {
   return { ...post, parent: { ...fxPost(up), rel: 'reply', time: t } };
 }
 // 「问」的提示词：折叠的帖子先取全文。点一下是整条分析；按住提问（direct）只给帖子内容，问题接在后面
-async function xAnalyzePrompt({ post, id, langName }, direct = false) {
+async function xAnalyzePrompt({ post, id, langName }, direct) {
   const q = post.quote;
   const qEmpty = q && !q.text && !q.images?.length;
   if ((post.truncated || q?.truncated || qEmpty) && /^\d+$/.test(id || '')) {
@@ -1059,27 +1062,13 @@ async function xAnalyzePrompt({ post, id, langName }, direct = false) {
   }
   post = await xParentFill(post, id);
   const pics = xPics(post);
-  const lead = `你是一位熟悉科技、政治、商业和网络文化的资深分析员。下面是一条 X（推特）帖子${[pics.urls.length ? '附图已附上' : '', post.parent ? '它是一条回复，先附上了它回复的那条' : ''].filter(Boolean).join('；').replace(/^(.+)$/, '（$1）')}。`;
-  const prompt = direct ? `${lead}读者看了它，有问题要问你。\n\n` + xPostText({ ...post, pics: pics.note }) : `${lead}请用${langName}帮读者看懂它：\n` +
-    `1. 一句话概括：这条帖子在说什么。\n2. 背景：涉及的人物、机构、事件和来龙去脉（你确定知道的才写；不确定的明确说"不确定"，不要编）。\n` +
+  const d = new Date(), lead = `今天是 ${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日（读者当地）。你是一位熟悉科技、政治、商业和网络文化的资深分析员。下面是一条 X（推特）帖子${[pics.urls.length ? '附图已附上' : '', post.parent ? '它是一条回复，先附上了它回复的那条' : ''].filter(Boolean).join('；').replace(/^(.+)$/, '（$1）')}。`;
+  const prompt = direct ? `${lead}读者看了它，有问题要问你。${askRules(langName, true)}\n\n` + xPostText({ ...post, pics: pics.note }) : `${lead}请用${langName}帮读者看懂它：\n` +
+    `1. 一句话概括：这条帖子在说什么。\n2. 背景：涉及的人物、机构、事件和来龙去脉（你确定知道的、或者查到的才写；不确定的明确说"不确定"，不要编）。\n` +
     `3. 要点与立场：作者的核心观点、态度、潜台词；如果是回复或引用，说清楚对方说了什么（内容在图里就先把图里的话讲明白）、在回应谁、分歧在哪。\n4. 值得注意：可能的夸大、误导、遗漏或需要核实的说法；对读者有什么影响。\n` +
-    `简洁、有信息量，总共不超过 400 字；用小标题和短列表，不要客套话。\n\n` + xPostText({ ...post, pics: pics.note });
+    `简洁、有信息量，总共不超过 400 字；用小标题和短列表，不要客套话。\n\n${askRules(langName)}\n\n` + xPostText({ ...post, pics: pics.note });
   return { prompt, images: pics.urls, text: xPostText({ ...post, pics: '' }) };
 }
-// 「问」下面接着问：第一条还是分析时那份（帖子全文、引用、上一楼、图），后面接上分析和前面的问答，最后是新问题
-const ASK_KEEP = 12; // 问答太多时只带最近这些轮（帖子和分析一直带着）
-const askMore = ({ an, turns = [], ask, langName }) => [
-  ...(an ? [{ role: 'assistant', content: an }] : []),
-  ...turns.slice(-ASK_KEEP).flatMap((t) => [{ role: 'user', content: t.q }, { role: 'assistant', content: t.a }]),
-  { role: 'user', content: `${ask}\n\n（这是读者看完上面的内容问的。像聊天一样直接回答，不用写「结论」这类小标题，也不要重复已经讲过的；几句话能说清就只写几句话，内容确实多才分点，一般不超过 250 字。用提问的语言回答，看不出是哪种语言就用${langName}。帖子里没写、你也不确定的，明说不确定，不要编；你现在不能上网，问到你不知道的新消息就直说。读者在这里只能打字，不能发图片和文件。）` },
-];
-
-// 没分析过、按住「问」直接问的：帖子内容后面没有分析，第一个问题就并进第一条里（两条 user 挨着，有的接口不收）
-function askChat(msg, ctx) {
-  const more = askMore(msg);
-  return msg.an ? { prompt: ctx.prompt, more } : { prompt: `${ctx.prompt}\n\n读者的问题：${more[0].content}`, more: more.slice(1) };
-}
-
 // 流式回复（SSE）：一段一段读出 {event, data}
 async function* sseEvents(res, signal) {
   const reader = res.body.getReader();
@@ -1114,17 +1103,24 @@ async function streamFail(res, who) {
   return err;
 }
 // Claude 边生成边回传：onText(这次新出的字)
-async function claudeStream(r, content, { maxTokens = 4000, effort = 'low', more = [] } = {}, onText, signal) {
+// cacheHere：缓存的截止点已经标在 more 里了
+// web：collector，给了就开联网搜索（一次最多查 3 回，每回 1 美分，查到的内容另算 token）
+async function claudeStream(r, content, { maxTokens = 4000, effort = 'low', more = [], cacheHere } = {}, onText, signal, web) {
   const res = await fetch(r.url, {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'x-api-key': r.key, 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: r.model, max_tokens: maxTokens, stream: true, ...claudeEffort(r, effort), messages: [{ role: 'user', content }, ...more] }),
+    body: JSON.stringify({ model: r.model, max_tokens: maxTokens, stream: true, ...(web ? { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }] } : {}), ...(cacheHere ? {} : { cache_control: { type: 'ephemeral' } }), ...claudeEffort(r, effort), messages: [{ role: 'user', content }, ...more] }), // cache_control：Claude 不写明就不缓存。写了以后，5 分钟内接着问，前面那些只收一成以下的钱
   });
   if (!res.ok) throw await streamFail(res, 'Claude');
-  let text = '', tok = 0;
+  let text = '', tok = 0, query = null;
   for await (const { data } of sseEvents(res, signal)) {
     let d; try { d = JSON.parse(data); } catch (e) { continue; }
-    if (d.type === 'message_start') tok += d.message?.usage?.input_tokens || 0;
+    if (web && d.type === 'content_block_start' && d.content_block?.type === 'server_tool_use') query = '';
+    else if (query !== null && d.delta?.type === 'input_json_delta') query += d.delta.partial_json || '';
+    else if (query !== null && d.type === 'content_block_stop') { let q = ''; try { q = JSON.parse(query).query; } catch (e) {} web.look(q); query = null; }
+    else if (web && d.content_block?.type === 'web_search_tool_result') web.seen(d.content_block.content);
+    else if (web && d.delta?.type === 'citations_delta') web.cite(d.delta.citation?.url, d.delta.citation?.title);
+    else if (d.type === 'message_start') { const u = d.message?.usage || {}; tok += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0); }
     else if (d.type === 'content_block_delta' && d.delta?.type === 'text_delta' && d.delta.text) { text += d.delta.text; onText(d.delta.text); }
     else if (d.type === 'message_delta') { tok += d.usage?.output_tokens || 0; if (d.delta?.stop_reason === 'refusal') throw new Error(T('Claude 拒绝处理这条', 'Claude declined to handle this post')); }
     else if (d.type === 'error') throw new Error(T('Claude：', 'Claude: ') + (d.error?.message || d.error?.type || T('出错', 'error')));
@@ -1148,6 +1144,67 @@ async function compatStream(cfg, body, onText, signal) {
   }
   return { text: text.trim(), tok };
 }
+// OpenAI 和本机 CPA 联网查：走 Responses 接口，搜索是它们自带的。look：false 就只带着搜索功能（和回答时的开头一样，缓存才接得上），不许真去查
+async function respStream(cfg, msgs, look, web, signal) {
+  const res = await fetch(cfg.base + '/responses', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key }, body: JSON.stringify({ model: cfg.model, stream: true, store: false, ...(cfg.effort ? { reasoning: { effort: cfg.effort } } : {}), tools: [{ type: 'web_search' }], ...(look ? {} : { tool_choice: 'none' }), input: toResponses(msgs) }) });
+  if (!res.ok) throw await streamFail(res, T('接口', 'API'));
+  let tok = 0;
+  for await (const { data } of sseEvents(res, signal)) {
+    let d; try { d = JSON.parse(data); } catch (e) { continue; }
+    if (d.type === 'response.output_text.delta') web.add(d.delta || '');
+    else if (d.type === 'response.output_item.added' && d.item?.type === 'web_search_call') web.look();
+    else if (d.type === 'response.output_item.done' && d.item?.type === 'web_search_call') { const a = d.item.action || {}; const q = a.query || a.queries?.[0]; if (q) web.look(q); }
+    else if (d.type === 'response.output_text.annotation.added') web.cite(d.annotation?.url, d.annotation?.title);
+    else if (d.type === 'response.completed' || d.type === 'response.incomplete') tok = d.response?.usage?.total_tokens || 0;
+    else if (d.type === 'response.failed' || d.type === 'error') throw new Error(T('接口：', 'API: ') + (d.response?.error?.message || d.error?.message || d.message || T('出错', 'error')));
+  }
+  return { tok };
+}
+// Gemini 联网查：OpenAI 兼容接口不支持，走它自己的接口
+async function gemStream(cfg, msgs, web, signal) {
+  const level = ['low', 'medium', 'high'].includes(cfg.effort) ? { generationConfig: { thinkingConfig: { thinkingLevel: cfg.effort } } } : {};
+  const res = await fetch(`${cfg.base.replace(/\/openai$/, '')}/models/${cfg.model}:streamGenerateContent?alt=sse`, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key }, body: JSON.stringify({ contents: toGemini(msgs), tools: [{ google_search: {} }], ...level }) });
+  if (!res.ok) throw await streamFail(res, 'Gemini');
+  let tok = 0, g = null;
+  for await (const { data } of sseEvents(res, signal)) {
+    let d; try { d = JSON.parse(data); } catch (e) { continue; }
+    if (d.error) throw new Error('Gemini' + T('：', ': ') + (d.error.message || T('出错', 'error')));
+    const c = d.candidates?.[0];
+    for (const p of c?.content?.parts || []) if (p.text && !p.thought) web.add(p.text);
+    if (c?.groundingMetadata) g = c.groundingMetadata;
+    if (d.usageMetadata?.totalTokenCount) tok = d.usageMetadata.totalTokenCount;
+  }
+  for (const x of g?.groundingChunks || []) if (x.web?.uri) web.citeAs(x.web.uri, x.web.title || '');
+  return { tok, queries: g?.webSearchQueries || [] };
+}
+// 问一家（「问」和猜下一问都走这里）：能联网的先带上搜索，它不支持（老模型、没开通、CPA 转不了）就不带搜索再问一次
+// look：false = 猜下一问，不用查
+async function xAskOne(r, prompt, images, { more = [], effort = 'medium', maxTokens = 3000, look = true, web = true, cacheHere } = {}, emit, signal) {
+  const fill = (id) => [fillWeb(prompt, id), more.map((m) => (typeof m.content === 'string' ? { ...m, content: fillWeb(m.content, id) } : m))];
+  if (web && canWeb(r)) {
+    const c = collector(emit), [p, mo] = fill(r.id);
+    try {
+      let out;
+      if (r.id === 'claude') out = await claudeStream(r, xContent('claude', p, images), { maxTokens: maxTokens + 2000, effort, more: mo, cacheHere }, c.add, signal, c);
+      else if (r.id === 'qwen') out = await compatAsk({ ...r.cfg, extra: { ...r.cfg.extra, enable_search: look } }, p, images, (b) => compatStream(r.cfg, b, c.add, signal), mo);
+      else {
+        const imgs = r.cfg.inline ? await Promise.all(images.slice(0, X_IMGS).map(inlineImage)).catch(() => []) : images;
+        const msgs = [{ role: 'user', content: xContent('compat', p, imgs) }, ...mo];
+        out = r.id === 'gemini' ? await gemStream(r.cfg, msgs, c, signal) : await respStream(r.cfg, msgs, look, c, signal);
+      }
+      const done = c.end();
+      // 谷歌要求：用了它的搜索，要给出能点开的搜索词
+      for (const q of (out.queries || []).slice(0, 2)) done.src.push({ url: 'https://www.google.com/search?q=' + encodeURIComponent(q), host: T(`Google 搜「${q}」`, `Google: ${q}`), title: '' });
+      return { ...done, tok: out.tok };
+    } catch (e) {
+      // 欠费、Key 不对这些不重试，直接换家；Gemini 免费层的搜索次数单独算，用完了不带搜索还能答
+      if (signal.aborted || ![400, 403, 404, 405, 422, 429, 501].includes(e.status) || (r.id !== 'gemini' && (e.status === 429 || TL_COOL_RE.test(e.message)))) throw e;
+    }
+  }
+  const [p, mo] = fill(''), onText = (t) => emit({ type: 'delta', text: t });
+  if (r.id === 'claude') return claudeStream(r, xContent('claude', p, images), { maxTokens, effort, more: mo, cacheHere }, onText, signal);
+  return compatAsk(r.cfg, p, images, (b) => compatStream(r.cfg, b, onText, signal), mo);
+}
 const xVia = (r) => `${X_NAMES[r.id]} ${r.id === 'claude' ? r.model.replace(/^claude-/, '').replace(/-(\d+)-(\d+)$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase()) : r.cfg.model}`;
 // 和 xRun 一样按顺序换家，但每家都边生成边回传：
 //   emit({type:'start', via})  开始用这一家（换家时前面出的字作废，页面清空重来）
@@ -1165,14 +1222,11 @@ async function xRunStream(which, prompt, images, opts, emit, signal) {
     signal.addEventListener('abort', stopIt);
     const timer = setTimeout(stopIt, 120000);
     try {
-      const onText = (t) => emit({ type: 'delta', text: t });
-      let out;
-      if (r.id === 'claude') out = await claudeStream(r, xContent('claude', prompt, images), opts, onText, ac.signal);
-      else out = await compatAsk(r.cfg, prompt, images, (b) => compatStream(r.cfg, b, onText, ac.signal), opts.more);
+      const out = await xAskOne(r, prompt, images, { ...opts, web: settings?.xAskWeb !== false }, emit, ac.signal);
       if (!out.text) throw new Error(T('返回是空的', 'the reply came back empty'));
       await addUsage('tl:x-' + r.id, out.tok);
       modelCheck().catch(() => {});
-      return { text: out.text, via, switched: fails.length > 0 };
+      return { text: out.text, src: out.src || [], route: r.id, via, switched: fails.length > 0 };
     } catch (e) {
       if (signal.aborted) throw new Error(T('已取消', 'Cancelled'));
       const msg = e.name === 'AbortError' ? T('超时（120 秒）', 'timed out (120 s)') : String(e.message);
@@ -1308,6 +1362,24 @@ async function dubLabel({ vkey, clips }) {
 }
 const pinfo = (p) => (p ? { pg: p.g, page: p.age } : {});
 
+// 灰字：回答写完后，用刚才答的那家再问一次「读者下一句会问什么」（要求在 next-ask.js）。前面的内容都在缓存里，只多花一点；没猜成就算了，不换家、不报错
+async function xAskNext({ route, ctx, ...msg }) {
+  const { settings } = await chrome.storage.local.get('settings');
+  if (settings?.xAskNext === false || !ctx) return { text: '' };
+  const r = (await xRoutes(settings || {}, 'an')).find((x) => x.id === route);
+  if (!r) return { text: '' };
+  const { prompt, more } = guessChat(msg, ctx), signal = AbortSignal.timeout(30000);
+  const low = { ...r, ...(r.cfg ? { cfg: { ...r.cfg, effort: r.cfg.effort ? 'low' : r.cfg.effort } } : { effort: r.effort ? 'low' : r.effort }) };
+  let cacheHere = false;
+  if (route === 'claude') {
+    // 缓存存到最后一段回答为止，不把「猜」的要求存进去：读者接着问时，正好从这里往下接
+    const k = more.length - 2;
+    if (k >= 0) { more[k] = { ...more[k], content: [{ type: 'text', text: more[k].content, cache_control: { type: 'ephemeral' } }] }; cacheHere = true; }
+  }
+  const out = await xAskOne(low, prompt, ctx.images, { more, effort: 'low', maxTokens: 2000, look: false, web: settings?.xAskWeb !== false, cacheHere }, () => {}, signal);
+  await addUsage('tl:x-' + route, out.tok);
+  return { text: cleanGuess(out.text) };
+}
 // 「问」走长连接，边生成边发给页面；页面关掉分析框（断开连接）就停止生成
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'xls-xanalyze') return;
@@ -1446,6 +1518,7 @@ const handlers = {
   'x.translate': (msg) => xTranslate(msg),
   'x.edit': (msg) => xEdit(msg),
   'x.askEdit': (msg) => xAskEdit(msg),
+  'x.askNext': (msg) => xAskNext(msg),
   'x.ctxWarm': (msg) => xCtxWarm(msg),
   'x.copy': (msg) => xCopy(msg),
   'x.media': (msg) => xMedia(msg),

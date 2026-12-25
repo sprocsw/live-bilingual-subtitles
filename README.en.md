@@ -17,12 +17,14 @@ If a video plays in a browser tab, click **Sub** for dual subtitles. On X there�
 | Video on any website | **Sub** | Dual subtitles, on live streams too |
 | Next to Sub, once subtitles are on | **Dub** | A voice-over |
 | X posts | Translate icon | The post in your language, right in place. **Show original** brings it back |
-| X posts | Click the question bubble | The context, key points and stance. You can ask follow-ups |
+| X posts | Click the question bubble | The context, key points and stance. Then keep asking follow-ups |
 | X posts | Hold the question bubble | A text box. Ask your own question and get just that answer |
 | X posts | Copy icon | The full text, links and quoted post |
 | X posts | ↓ | The best-quality video or full-size images |
 | X reply and post box | **Fix** | Your rough or dictated draft, cleaned up in the same language and cut to fit X’s limit |
 | X reply and post box | **EN** | Your draft rewritten in natural English (other languages available) |
+
+When a question needs it, Ask searches the web first and lists its sources. It also suggests your next question in gray; press Tab to use it. You can turn off either one in the settings.
 
 Fix and EN only change the text in the box. **They never post for you.** Subtitles you've already made are kept on your computer, so watching again costs nothing, and you can export them as SRT.
 
@@ -62,6 +64,7 @@ You can also connect a ChatGPT account that has Codex, through a separate open-s
 - The extension is free. **You pay the API providers yourself.** Prices and usage shown in the extension are estimates, so go by your bill, and set a spending limit with each provider.
 - It assumes your Gemini key is on the free tier. **If your key is linked to a paid account, open More key options and turn off "My Gemini key is on the free tier"**. Otherwise it always uses that key first.
 - If you add several keys and one stops working, it switches to the next one, which may cost money there. Untick any you don't want under Advanced.
+- When Ask searches the web, Claude, OpenAI and Gemini may charge about 1 cent per search, plus usage for what it finds. Suggesting your next question uses a little more each time.
 
 **Keys**
 - Keys are stored unencrypted in your browser on this computer. **Don't enter them on a shared computer.**

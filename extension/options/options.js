@@ -45,6 +45,8 @@ async function load() {
   $('#geminiCreditUsd').value = s.geminiCreditUsd ?? 8;
   $('#openaiCredit').checked = s.openaiCredit !== false;
   $('#xPostTools').checked = s.xPostTools !== false;
+  $('#xAskWeb').checked = s.xAskWeb !== false;
+  $('#xAskNext').checked = s.xAskNext !== false;
   $('#xDlAsk').checked = s.xDlAsk !== false;
   $('#xModelAuto').checked = s.xModelAuto !== false;
   $('#key-cpa').value = s.keys.cpa || '';
@@ -172,6 +174,8 @@ function collect(prev) {
     geminiCreditUsd: Math.max(0, Number($('#geminiCreditUsd').value) || 0),
     openaiCredit: $('#openaiCredit').checked,
     xPostTools: $('#xPostTools').checked,
+    xAskWeb: $('#xAskWeb').checked,
+    xAskNext: $('#xAskNext').checked,
     xDlAsk: $('#xDlAsk').checked,
     xModelAuto: $('#xModelAuto').checked,
     ...xRouteSettings(),
