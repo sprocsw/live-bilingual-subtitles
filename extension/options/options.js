@@ -53,6 +53,7 @@ async function load() {
   $('#key-cpa').value = s.keys.cpa || '';
   $('#cpaBase').value = s.cpaBase || '';
   for (const f of Object.keys(XLSRoute.X_FEATS)) xSel[f] = XLSRoute.xPick(s, f);
+  xOwnTl = s.xTranslateX === true;
   paintCpa(!!s.keys.cpa || Object.values(xSel).some((x) => x.via === 'cpa'));
   $('#xEditTool').checked = s.xEditTool !== false;
   $('#xEditSkill').checked = s.xEditSkill !== false;
@@ -513,13 +514,14 @@ document.querySelectorAll('input[id^="key-"]').forEach((el) => el.addEventListen
 
 // ---- X 帖子「翻」「问」「改」：哪家 → 模型 → 推理强度 ----
 // 模型列表按 Key 实时取（Claude 的 /v1/models 会说明每个模型支持哪几档强度），存在 modelLists 里，6 小时内不重取。只取用到的那几家
+let xOwnTl = false; // 「翻」选了「X 自带翻译」；xSel.xTranslate.via 还是原来选的那家，换回来还在
 const xSel = {}; // { xEdit: { via, claude: { model, effort }, openai: {…}, … }, … }
 const cpaBase = () => $('#cpaBase').value.trim().replace(/\/+$/, '') || XLSRoute.CPA_BASE;
 const lineName = (id) => XLSRoute.X_LINES.find((l) => l.id === id).name;
 // 「本机 CPA」要自己另装程序，平时不显示；Key 文件里填了 cpa 才出来
 function paintCpa(show) {
   $('#cpaRow').hidden = !show;
-  document.querySelectorAll('.xvia').forEach((el) => { el.innerHTML = XLSRoute.X_LINES.filter((l) => show || l.id !== 'cpa').map((l) => `<option value="${l.id}">${l.name}</option>`).join(''); });
+  document.querySelectorAll('.xvia').forEach((el) => { el.innerHTML = XLSRoute.X_LINES.filter((l) => show || l.id !== 'cpa').map((l) => `<option value="${l.id}">${l.name}</option>`).join('') + (el.dataset.feat === 'xTranslate' ? `<option value="x">${T('X 自带翻译', 'X’s own')}</option>` : ''); });
 }
 const EFFORT_NAMES = { none: T('不想，最快', 'None, fastest'), low: T('短', 'Short'), medium: T('中等', 'Medium'), high: T('长', 'Long'), xhigh: T('很长', 'Very long'), max: T('最长', 'Longest') };
 let modelLists = {};
@@ -649,10 +651,19 @@ function renderXRoutes() {
       tlCompat: { base: compatBase(), key: $('#tlKey').value.trim(), model: $('#tlModel').value.trim() }, [f + 'Via']: via };
     const next = XLSRoute.xOrder(ks, f)[0];
     $(`#${f}ModelNote`).textContent = XLSRoute.xKey(ks, via) ? '' : next ? T(`${lineName(via)} 还没填 Key，现在用的是${lineName(next)}`, `No key for ${lineName(via)} yet, using ${lineName(next)} for now`) : T(`${lineName(via)} 还没填 Key`, `No key for ${lineName(via)} yet`);
+    // X 自带翻译：没有模型可选
+    const own = f === 'xTranslate' && xOwnTl;
+    for (const k of ['ModelSel', 'EffortSel']) $(`#${f}${k}`).disabled = own;
+    if (own) {
+      $(`#${f}Via`).value = 'x';
+      $(`#${f}ModelSel`).innerHTML = T('<option value="">免费，不用 Key</option>', '<option value="">Free, no key needed</option>');
+      $(`#${f}EffortSel`).innerHTML = '<option value="">—</option>';
+      $(`#${f}ModelNote`).textContent = T('点「翻」，原文下面显示 X 的译文，不会用到别的模型。回复列表里 X 常常不给译文，点开那条就有。', 'Click Translate to see X’s translation under the original. No other model is used. X often skips replies in a list, but translates them on their own page.');
+    }
   }
 }
 function xRouteSettings() {
-  const o = {};
+  const o = xSel.xTranslate ? { xTranslateX: xOwnTl } : {};
   for (const f of Object.keys(XLSRoute.X_FEATS)) {
     const sel = xSel[f];
     if (!sel) continue;
@@ -662,7 +673,7 @@ function xRouteSettings() {
   }
   return o;
 }
-document.querySelectorAll('.xvia').forEach((el) => el.addEventListener('change', () => { xSel[el.dataset.feat].via = el.value; renderXRoutes(); refreshModels(false); }));
+document.querySelectorAll('.xvia').forEach((el) => el.addEventListener('change', () => { if (el.dataset.feat === 'xTranslate') xOwnTl = el.value === 'x'; if (el.value !== 'x') xSel[el.dataset.feat].via = el.value; renderXRoutes(); refreshModels(false); }));
 document.querySelectorAll('.xmodel').forEach((el) => el.addEventListener('change', () => { const s = xSel[el.dataset.feat]; s[s.via].model = el.value; renderXRoutes(); if (s.via !== 'compat') XLS.bg('models.act', { act: 'pin', line: s.via, from: el.value }).catch(() => {}); }));
 document.querySelectorAll('.xeffort').forEach((el) => el.addEventListener('change', () => { const s = xSel[el.dataset.feat]; s[s.via].effort = el.value; }));
 $('#xModelsRefresh').addEventListener('click', () => { $('#xModelsMsg').textContent = T(' 刷新中…', ' Refreshing…'); refreshModels(true); checkUps(true); });

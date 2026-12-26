@@ -204,16 +204,101 @@
       truncated: p.truncated, card: p.card, images: p.images, quote: p.quote };
   }
 
+  // ---------- X 自带的翻译（2026-12-27 看的真实页面） ----------
+  // X 翻过的正文，上面有一行：Grok 图标 + 「显示原文 / 显示翻译」+ 齿轮（齿轮有 aria-label，切换那个没有）；下一个就是正文。
+  // 引用帖有自己的一行。点切换后这一行和正文都会换成新的元素，外面那层不变。正在显示原文时正文有 data-xp-text 和 lang，译文没有。
+  // 两边的文字 X 都已经取好了，几十毫秒就换过来。这里只替读者点他正在看的这一条，不批量点，也不碰 X 的接口
+  // 认得很死：图标不在按钮里（帖子右上角的 Grok 图标是按钮），切换按钮和图标在同一层、那一层没有别的按钮。宁可认不出，也不能点到「关注」「订阅」
+  const xSwitch = (row) => {
+    if (!row || row.matches('.xls-tr, article, a, button') || row.querySelector('[data-xp-author], [data-engagement-action], xls-xbtns, a')) return null;
+    const ic = [...row.querySelectorAll('[data-icon="icon-logo-grok"]')].filter((i) => !i.closest('button, a'));
+    const bs = ic.length === 1 ? [...(ic[0].closest('div')?.children || [])].filter((b) => b.tagName === 'BUTTON') : [];
+    return bs.length === 1 && row.contains(bs[0]) && !bs[0].hasAttribute('aria-label') && bs[0].innerText.trim() ? bs[0] : null;
+  };
+  const xRow = (el) => (xSwitch(el.previousElementSibling) ? el.previousElementSibling : null);
+  const isOrig = (el) => el.hasAttribute('data-xp-text') && !!el.getAttribute('lang');
+  // X 翻成的是它界面的语言：和我们的目标语言不一样就不用它的
+  const xOwn = () => settings?.xTranslateX === true && XLS.isTargetLang(document.documentElement.lang, '', settings.targetLang);
+  async function flip(box, toOrig) {
+    const now = () => { const row = [...box.children].find(xSwitch), el = row?.nextElementSibling; return row && el && !el.matches('.xls-tr') ? { row, el } : null; };
+    const cur = now();
+    if (!cur) return null;
+    if (isOrig(cur.el) === toOrig) return cur.el;
+    xSwitch(cur.row).click();
+    for (const end = Date.now() + 6000; Date.now() < end;) {
+      await new Promise((r) => setTimeout(r, 30));
+      const n = now();
+      if (n && isOrig(n.el) === toOrig && n.el.innerText.trim()) return n.el;
+    }
+    return null;
+  }
+  // 两边的文字都取到手，最后停在原文上；拿不到返回 null
+  async function xPair(el) {
+    const box = xRow(el)?.parentElement;
+    if (!box) return null;
+    const was = !isOrig(el);
+    let tr = el.innerText;
+    if (!was) { const t = await flip(box, false); if (!t) return null; tr = t.innerText; }
+    const o = await flip(box, true);
+    return o && tr.trim() && tr.trim() !== o.innerText.trim() ? { el: o, tr, was } : null;
+  }
+
   // ---------- 「翻」 ----------
+  // under：原文留着，译文放在下面（用 X 的翻译时；X 自己只能二选一）。平常是译文换掉原文
+  function putTr(art, btn, el, tr, via, under) {
+    const box = document.createElement('div');
+    box.className = 'xls-tr';
+    box.style.cssText = `color:${getComputedStyle(el).color};font:${getComputedStyle(el).font};white-space:pre-wrap;word-break:break-word;${under ? 'margin-top:8px;padding-left:10px;border-left:2px solid rgba(113,118,123,.45);' : ''}`;
+    const lang = esc(langLabel(el.getAttribute('lang'))), v = esc(via || ''), link = under ? T('收起', 'Hide') : T('显示原文', 'Show original');
+    box.innerHTML = `<div style="font-size:13px;color:rgb(113,118,123);margin-bottom:2px">${T(`译自 ${lang}`, `Translated from ${lang}`)} · ${v} · <span class="xls-orig" style="color:rgb(29,155,240);cursor:pointer">${link}</span></div>`;
+    const body = document.createElement('div');
+    body.textContent = tr;
+    box.appendChild(body);
+    box.addEventListener('click', (e) => { stop(e); if (e.target.classList.contains('xls-orig')) toggleTl(art, btn); });
+    if (!under) el.style.display = 'none';
+    el.dataset.xlsTr = 'on';
+    el.after(box);
+    btn.classList.add('on');
+  }
+  // X 没给译文。回复列表里 X 常常不给，点开那条自己的页面就有（12-27 看的真实页面）：给个链接，新开一页，到了自动翻
+  const TL_HASH = '#xls-tl';
+  const pageId = () => (location.pathname.match(/\/status\/(\d+)/) || [])[1] || '';
+  let openTl = location.hash === TL_HASH ? pageId() : ''; // 从那个链接过来的：等 X 的译文出来，替读者点一次「翻」
+  function noX(art, had) {
+    if (had) return showNote(art, T('X 的译文没取到，再点一次试试', 'Couldn’t get X’s translation. Try again'));
+    const m = (statusLink(art)?.getAttribute('href') || '').match(/^(?:https:\/\/(?:x|twitter)\.com)?(\/[^/?#]+\/status\/(\d+))/);
+    if (!m || m[2] === pageId()) return showNote(art, T('X 没有翻这条。想翻的话，到设置页给「翻」换一家模型', 'X has no translation for this post. To translate it, pick another provider for Translate in the settings'), true);
+    showBox(art, `<span style="color:rgb(113,118,123)">${T('X 在这里没给译文，点开这条就有。', 'X doesn’t translate it here, only on the post’s own page. ')}</span><a href="${location.origin}${esc(m[1])}${TL_HASH}" target="_blank" rel="noopener" style="color:rgb(29,155,240);text-decoration:none">${T('打开，让 X 翻', 'Open and translate')}</a> <span class="xls-x" style="cursor:pointer;float:right;color:rgb(113,118,123)">✕</span>`, 'xls-note');
+  }
   async function toggleTl(art, btn) {
-    const els = textEls(art);
-    const shown = els.filter((el) => el.dataset.xlsTr === 'on');
-    if (shown.length) { // 正在显示译文：切回原文
-      for (const el of shown) { el.style.display = ''; el.dataset.xlsTr = 'off'; el.nextElementSibling?.classList.contains('xls-tr') && el.nextElementSibling.remove(); }
+    if (btn.classList.contains('busy')) return;
+    const shown = textEls(art).filter((el) => el.dataset.xlsTr === 'on');
+    if (shown.length) { // 正在显示译文：切回去
+      for (const el of shown) {
+        el.style.display = ''; el.dataset.xlsTr = 'off'; el.nextElementSibling?.classList.contains('xls-tr') && el.nextElementSibling.remove();
+        if (el.dataset.xlsWas) { const row = xRow(el); if (row) flip(row.parentElement, false); } // 点之前 X 显示的是译文：还给它
+      }
       btn.classList.remove('on');
       return;
     }
-    const todo = els.filter(needTl);
+    if (xOwn()) { // 选了 X 自带翻译：只用 X 的，不换模型（用户 2026-12-27 定）
+      let got = false, had = false;
+      art.querySelector('.xls-note')?.remove();
+      btn.classList.add('busy');
+      try {
+        for (const el of textEls(art).filter(xRow)) {
+          had = true;
+          const p = await xPair(el);
+          if (!p || !p.el.isConnected) continue;
+          if (p.was) p.el.dataset.xlsWas = '1';
+          putTr(art, btn, p.el, p.tr, T('X 自带翻译', 'X'), true);
+          got = true;
+        }
+      } finally { btn.classList.remove('busy'); }
+      if (!got) noX(art, had);
+      return;
+    }
+    const todo = textEls(art).filter(needTl);
     if (!todo.length) return;
     const c = cacheOf(art);
     if (todo.some((el) => !c.tr.has(el.innerText))) {
@@ -241,20 +326,8 @@
     }
     for (const el of todo) {
       const tr = c.tr.get(el.innerText);
-      if (!tr) continue;
-      const box = document.createElement('div');
-      box.className = 'xls-tr';
-      box.style.cssText = `color:${getComputedStyle(el).color};font:${getComputedStyle(el).font};white-space:pre-wrap;word-break:break-word;`;
-      box.innerHTML = T(`<div style="font-size:13px;color:rgb(113,118,123);margin-bottom:2px">译自 ${esc(langLabel(el.getAttribute('lang')))} · ${esc(c.via || '')} · <span class="xls-orig" style="color:rgb(29,155,240);cursor:pointer">显示原文</span></div>`, `<div style="font-size:13px;color:rgb(113,118,123);margin-bottom:2px">Translated from ${esc(langLabel(el.getAttribute('lang')))} · ${esc(c.via || '')} · <span class="xls-orig" style="color:rgb(29,155,240);cursor:pointer">Show original</span></div>`);
-      const body = document.createElement('div');
-      body.textContent = tr;
-      box.appendChild(body);
-      box.addEventListener('click', (e) => { stop(e); if (e.target.classList.contains('xls-orig')) toggleTl(art, btn); });
-      el.style.display = 'none';
-      el.dataset.xlsTr = 'on';
-      el.after(box);
+      if (tr) putTr(art, btn, el, tr, c.via);
     }
-    btn.classList.add('on');
   }
 
   // ---------- 「问」 ----------
@@ -884,8 +957,13 @@
       grok.parentElement.insertBefore(host, grok); // 帖子详情页的 Grok 图标比"…"出来得晚：出来了就挪到它左边
     }
     const tl = host.shadowRoot.querySelector('.tl');
-    const anyTl = textEls(art).some((el) => needTl(el) || el.dataset.xlsTr === 'on');
+    // 读者自己点了 X 的切换：正文换成了新的元素，我们那段译文没了主，拿掉
+    for (const b of art.querySelectorAll('.xls-tr')) if (ownPost(b) === art && b.previousElementSibling?.dataset.xlsTr !== 'on') b.remove();
+    const xo = xOwn(), els = textEls(art), on = els.some((el) => el.dataset.xlsTr === 'on');
+    if (!on) tl.classList.remove('on');
+    const anyTl = on || els.some((el) => needTl(el) || (xo && xRow(el)));
     tl.hidden = !anyTl;
+    if (openTl && xo && postId(art) === openTl && els.some(xRow)) { openTl = ''; if (!on) toggleTl(art, tl); }
     const dlb = host.shadowRoot.querySelector('.dl');
     dlb.hidden = !hasMedia(art);
     showDl(art, dlb);

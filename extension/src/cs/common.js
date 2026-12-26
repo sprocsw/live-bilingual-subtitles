@@ -25,6 +25,7 @@
     xAskNext: true,                // 「问」回答完，在输入框里用灰字猜一个下一问，按 Tab 用它
     xDlAsk: true,                  // 下载按钮：每次问存到哪里（一个文件弹保存窗口，多个选一次文件夹）；关掉就直接存进「下载」文件夹
     xTranslateVia: 'claude',       // 「翻」先用哪家：claude | openai | gemini | qwen | compat（其他模型）| cpa（本机 CPA）。没 Key 或出错自动换别家；模型、强度见 route-core.js X_FEATS
+    xTranslateX: false,            // 「翻」先用 X 自带的翻译（免费，不用 Key），原文下面放译文；选了它就不用任何模型
     xAnalyzeVia: 'claude',         // 「问」同上
     xModelAuto: true,              // X 帖子用的模型出了同系列新版、价格不涨就自动换；关掉只提示（sw.js modelCheck）
     xEditTool: true,               // X 回复框、发帖框的「回复」「发帖」左边加「改」：把口述的草稿改顺

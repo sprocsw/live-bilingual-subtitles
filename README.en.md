@@ -28,6 +28,8 @@ When a question needs it, Ask searches the web first and lists its sources. It a
 
 Posts you've asked about or translated are remembered for 30 days after you last open them, so you can come back and keep asking without paying again. They're saved only in your browser. In the settings you can change how long, delete them all, or turn saving off.
 
+Translate can use X’s own translation too: pick **X’s own** under Settings → X posts → Which model to use. It’s free, needs no key, and shows the translation under the original. No other model is used. X often skips replies in a list; follow the link to open that reply and it’s translated for you.
+
 Fix and EN only change the text in the box. **They never post for you.** Subtitles you've already made are kept on your computer, so watching again costs nothing, and you can export them as SRT.
 
 **Tested on real pages:** YouTube, X, Bilibili, TED, CNN, BBC and Twitch live streams. DRM video like Netflix isn’t supported.
