@@ -658,7 +658,7 @@ function renderXRoutes() {
       $(`#${f}Via`).value = 'x';
       $(`#${f}ModelSel`).innerHTML = T('<option value="">免费，不用 Key</option>', '<option value="">Free, no key needed</option>');
       $(`#${f}EffortSel`).innerHTML = '<option value="">—</option>';
-      $(`#${f}ModelNote`).textContent = T('点「翻」，原文下面显示 X 的译文，不会用到别的模型。回复列表里 X 常常不给译文，点开那条就有。', 'Click Translate to see X’s translation under the original. No other model is used. X often skips replies in a list, but translates them on their own page.');
+      $(`#${f}ModelNote`).textContent = T('点「翻」，原文下面显示 X 的译文，X 没翻的，用 Chrome 自带的翻译补上，也免费。不会用到别的模型。', 'Click Translate to see X’s translation under the original. Posts X doesn’t translate use Chrome’s built-in translation, also free. No other model is used.');
     }
   }
 }

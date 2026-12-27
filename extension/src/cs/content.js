@@ -1,6 +1,7 @@
 // 入口：找页面上的 <video>（任何网站），给每个视频挂上按钮；同一时间只翻译一个视频
 (() => {
   const XLS = globalThis.XLS;
+  if (window.frameElement?.hasAttribute('data-xls-peek')) return; // xposts.js 后台打开的帖子页，只取译文，不管里面的视频
   const attached = new Map(); // video → {overlay, session, starting}（视频被移走时会清掉）
   let active = null;              // 当前占用"翻译槽位"的 {video, token}
   const FRAME = Math.random().toString(36).slice(2); // 这个 frame 的标记，标签页里同时只翻一个视频

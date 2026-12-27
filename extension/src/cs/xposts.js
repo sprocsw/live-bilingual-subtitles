@@ -216,7 +216,7 @@
     return bs.length === 1 && row.contains(bs[0]) && !bs[0].hasAttribute('aria-label') && bs[0].innerText.trim() ? bs[0] : null;
   };
   const xRow = (el) => (xSwitch(el.previousElementSibling) ? el.previousElementSibling : null);
-  const isOrig = (el) => el.hasAttribute('data-xp-text') && !!el.getAttribute('lang');
+  const isOrig = (el) => { const l = el.getAttribute('lang'); return !!l && !XLS.isTargetLang(l, '', settings.targetLang); };
   // X 翻成的是它界面的语言：和我们的目标语言不一样就不用它的
   const xOwn = () => settings?.xTranslateX === true && XLS.isTargetLang(document.documentElement.lang, '', settings.targetLang);
   async function flip(box, toOrig) {
@@ -225,9 +225,11 @@
     if (!cur) return null;
     if (isOrig(cur.el) === toOrig) return cur.el;
     xSwitch(cur.row).click();
-    for (const end = Date.now() + 6000; Date.now() < end;) {
+    let at = Date.now();
+    for (const end = at + 6000; Date.now() < end;) {
       await new Promise((r) => setTimeout(r, 30));
       const n = now();
+      if (n && (isOrig(n.el) !== toOrig || !n.el.innerText.trim()) && Date.now() - at > 1000) { at = Date.now(); xSwitch(n.row).click(); continue; } // 页面刚打开时点了没反应，或者 X 说「重试」；真在翻的时候 X 会收起这个按钮。点完重新认，别读到只出了一半的字
       if (n && isOrig(n.el) === toOrig && n.el.innerText.trim()) return n.el;
     }
     return null;
@@ -241,6 +243,110 @@
     if (!was) { const t = await flip(box, false); if (!t) return null; tr = t.innerText; }
     const o = await flip(box, true);
     return o && tr.trim() && tr.trim() !== o.innerText.trim() ? { el: o, tr, was } : null;
+  }
+
+  // 回复列表里 X 不给回复译文，点开那条自己的页面才有。读者点了「翻」，就在当前页后面打开那条的页面（X 的页面允许嵌在自己的页面里），
+  // 像点开看一样按一下它的「显示翻译」，拿到译文就关掉（2026-12-27 真实页面：两三秒）。一次点击只开这一条，不提前开、不批量开
+  // 返回 { main, quote }（正文、引用帖的译文）；X 也没有翻返回 {}；打不开、等太久返回 null
+  const peeked = new Map(); // 帖子编号 → 结果，再点就不用重开
+  async function peek(art, want) {
+    const m = linkOf(art), id = m && m[2];
+    if (!m || id === pageId()) return {};
+    const had = peeked.get(id);
+    if (had && want.every((w) => had[w])) return had;
+    const f = document.createElement('iframe');
+    f.setAttribute('data-xls-peek', ''); f.setAttribute('aria-hidden', 'true');
+    f.setAttribute('sandbox', 'allow-scripts allow-same-origin'); // 不许弹窗、不许带着当前页跳走
+    f.allow = "autoplay 'none'"; f.inert = true; f.tabIndex = -1;
+    f.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:900px;opacity:0;pointer-events:none;z-index:-1;border:0';
+    // 那一页加载时会抢光标：立刻还给读者正在用的地方
+    let last = document.activeElement;
+    let lost = false; // 光标元素还回来了不算完，键盘还对着后台那一页，要连窗口一起拿回来（在 blur 事件里做不成，得等它结束）
+    const back = () => {
+      if (!lost && document.activeElement !== f) return;
+      lost = false; f.blur(); window.focus();
+      if (last && last !== document.body && last.isConnected) last.focus({ preventScroll: true });
+    };
+    const keep = (e) => { if (e.target !== f) last = e.target; };
+    const onBlur = () => { if (document.activeElement === f) { lost = true; setTimeout(back, 0); } };
+    document.addEventListener('focusin', keep, true); window.addEventListener('blur', onBlur);
+    f.src = location.origin + m[1];
+    document.body.append(f);
+    const out = {}, t0 = Date.now(), clicked = {}, retry = {};
+    let seen = 0, mainAt = 0;
+    try {
+      while (Date.now() - t0 < 12000 && XLS.alive()) {
+        await new Promise((r) => setTimeout(r, 60));
+        back();
+        let d; try { d = f.contentDocument; } catch (e) { return null; }
+        if (!d?.body || !d.location.pathname.includes('/status/' + id)) continue;
+        for (const v of d.querySelectorAll('video')) { v.muted = true; v.pause(); }
+        const a = [...d.querySelectorAll('article')].filter((x) => !x.parentElement.closest('article'))
+          .find((x) => [...x.querySelectorAll('a[href]')].some((l) => l.closest('article') === x && new RegExp(`/status/${id}$`).test(l.getAttribute('href'))));
+        if (!a) continue;
+        seen ||= Date.now();
+        for (const ic of a.querySelectorAll('[data-icon="icon-logo-grok"]')) {
+          if (ic.closest('button, a')) continue;
+          const row = ic.closest('div')?.parentElement, el = row?.nextElementSibling, sw = xSwitch(row); // 正在翻的时候没有切换按钮，字也可能只出了一半
+          if (!sw || !el) continue;
+          const who = row.closest('article') === a ? 'main' : 'quote';
+          if (!isOrig(el) && el.innerText.trim()) out[who] = el.innerText.trim();
+          else if (!isOrig(el)) { // X 偶尔翻译失败，显示「无法获取翻译 · 重试」，正文是空的（12-27 真实页面见过，再要一次就有了）：替读者按，最多两次
+            if (Date.now() - (clicked[who] || 0) < 800) continue;
+            retry[who] = (retry[who] || 0) + 1; clicked[who] = Date.now();
+            if (retry[who] <= 2) sw.click();
+          }
+          else if (Date.now() - (clicked[who] || 0) > 500) { clicked[who] = Date.now(); sw.click(); } // 页面刚出来时点了没反应，隔半秒再点
+        }
+        if (want.every((w) => out[w] || retry[w] > 2)) break;
+        // 正文到了，引用帖再等 2 秒；2.5 秒了连切换按钮都没有，就是 X 没翻
+        if (out.main && Date.now() - (mainAt ||= Date.now()) > 2000) break;
+        if (!out.main && !out.quote && !Object.keys(clicked).length && Date.now() - seen > 2500) return {}; // 有的话和正文一起出来（真实页面 0.4 秒），不用等太久
+      }
+    } finally { back(); f.remove(); document.removeEventListener('focusin', keep, true); window.removeEventListener('blur', onBlur); }
+    if (!out.main && !out.quote) return null;
+    if (peeked.size > 200) peeked.clear();
+    peeked.set(id, out);
+    return out;
+  }
+
+  // X 自己挑着翻，有的帖子连它自己的页面都没有「显示翻译」（12-27 真实页面：同一个人 6 条外语回复只给 3 条，看不出规律）。
+  // 这种用 Chrome 自带的翻译补（Translator，Chrome 138+）：在读者电脑本地跑，免费、不用 Key，不是我们接的那些模型
+  // 语言包没下过的先不动，返回 'download'，等读者点了再下。返回 'ok' | 'download' | 'no'（浏览器不支持、这种语言没有）
+  async function chromeTr(art, btn, els, load) {
+    if (typeof Translator === 'undefined') return 'no';
+    let res = 'no';
+    for (const el of els) {
+      const o = { sourceLanguage: el.getAttribute('lang'), targetLanguage: settings.targetLang === 'zh-Hans' ? 'zh' : settings.targetLang };
+      try {
+        const st = await Translator.availability(o);
+        if (st === 'unavailable') continue;
+        if (st !== 'available' && !load) { if (res === 'no') res = 'download'; continue; }
+        const t = await Translator.create(load ? { ...o, monitor: (m) => m.addEventListener('downloadprogress', (e) => load(e.loaded)) } : o);
+        const out = [];
+        for (const line of el.innerText.split('\n')) out.push(line.trim() ? await t.translate(line) : ''); // 一行一行翻，换行不会丢
+        t.destroy();
+        const tr = out.join('\n').trim();
+        if (!tr || tr === el.innerText.trim() || !el.isConnected || el.dataset.xlsTr === 'on') continue;
+        putTr(art, btn, el, tr, T('Chrome 自带翻译', 'Chrome'), true);
+        res = 'ok';
+      } catch (e) { /* 这段翻不了，看下一段 */ }
+    }
+    return res;
+  }
+  function askChrome(art, btn, left, none) {
+    const box = showBox(art, `<span style="color:rgb(113,118,123)">${none ? T('X 没有翻这条。可以', 'X has no translation for this post. ') : T('X 的译文没取到。可以', 'Couldn’t get X’s translation. ')}</span><span class="xls-dl" style="cursor:pointer;color:rgb(29,155,240)">${T('用 Chrome 自带的翻译', 'Use Chrome’s built-in translation')}</span><span class="xls-dlt" style="color:rgb(113,118,123)">${T('，免费，第一次要下载语言包', ' (free, downloads a language pack the first time)')}</span> <span class="xls-x" style="cursor:pointer;float:right;color:rgb(113,118,123)">✕</span>`, 'xls-note');
+    box.querySelector('.xls-dl').addEventListener('click', async (e) => {
+      if (!e.isTrusted || btn.classList.contains('busy')) return;
+      btn.classList.add('busy');
+      const say = box.querySelector('.xls-dlt');
+      say.textContent = T('，正在下载语言包…', ' (downloading…)');
+      try {
+        const r = await chromeTr(art, btn, left(), (p) => { say.textContent = T(`，正在下载语言包 ${Math.round(p * 100)}%`, ` (downloading ${Math.round(p * 100)}%)`); });
+        if (r === 'ok') box.remove();
+        else if (box.isConnected) showNote(art, T('Chrome 没翻成，再点一次「翻」试试', 'Chrome couldn’t translate it. Click Translate to try again'));
+      } finally { btn.classList.remove('busy'); }
+    });
   }
 
   // ---------- 「翻」 ----------
@@ -260,15 +366,16 @@
     el.after(box);
     btn.classList.add('on');
   }
-  // X 没给译文。回复列表里 X 常常不给，点开那条自己的页面就有（12-27 看的真实页面）：给个链接，新开一页，到了自动翻
+  // X 的译文没拿到：给个链接，新开那条的页面，到了自动翻
   const TL_HASH = '#xls-tl';
   const pageId = () => (location.pathname.match(/\/status\/(\d+)/) || [])[1] || '';
   let openTl = location.hash === TL_HASH ? pageId() : ''; // 从那个链接过来的：等 X 的译文出来，替读者点一次「翻」
-  function noX(art, had) {
-    if (had) return showNote(art, T('X 的译文没取到，再点一次试试', 'Couldn’t get X’s translation. Try again'));
-    const m = (statusLink(art)?.getAttribute('href') || '').match(/^(?:https:\/\/(?:x|twitter)\.com)?(\/[^/?#]+\/status\/(\d+))/);
-    if (!m || m[2] === pageId()) return showNote(art, T('X 没有翻这条。想翻的话，到设置页给「翻」换一家模型', 'X has no translation for this post. To translate it, pick another provider for Translate in the settings'), true);
-    showBox(art, `<span style="color:rgb(113,118,123)">${T('X 在这里没给译文，点开这条就有。', 'X doesn’t translate it here, only on the post’s own page. ')}</span><a href="${location.origin}${esc(m[1])}${TL_HASH}" target="_blank" rel="noopener" style="color:rgb(29,155,240);text-decoration:none">${T('打开，让 X 翻', 'Open and translate')}</a> <span class="xls-x" style="cursor:pointer;float:right;color:rgb(113,118,123)">✕</span>`, 'xls-note');
+  const linkOf = (art) => (statusLink(art)?.getAttribute('href') || '').match(/^(?:https:\/\/(?:x|twitter)\.com)?(\/[^/?#]+\/status\/(\d+))/);
+  function noX(art, none) {
+    const m = linkOf(art);
+    if (!none && (!m || m[2] === pageId())) return showNote(art, T('X 的译文没取到，再点一次试试', 'Couldn’t get X’s translation. Try again'));
+    if (none) return showNote(art, T('X 没有翻这条，Chrome 自带的翻译也用不了。想翻的话，到设置页给「翻」换一家模型', 'X has no translation for this post, and Chrome’s built-in translation isn’t available. To translate it, pick another provider for Translate in the settings'), true);
+    showBox(art, `<span style="color:rgb(113,118,123)">${T('X 的译文没取到，可以再点一次，或者', 'Couldn’t get X’s translation. Try again, or ')}</span><a href="${location.origin}${esc(m[1])}${TL_HASH}" target="_blank" rel="noopener" style="color:rgb(29,155,240);text-decoration:none">${T('打开这条让 X 翻', 'open the post to translate it')}</a> <span class="xls-x" style="cursor:pointer;float:right;color:rgb(113,118,123)">✕</span>`, 'xls-note');
   }
   async function toggleTl(art, btn) {
     if (btn.classList.contains('busy')) return;
@@ -281,7 +388,7 @@
       btn.classList.remove('on');
       return;
     }
-    if (xOwn()) { // 选了 X 自带翻译：只用 X 的，不换模型（用户 2026-12-27 定）
+    if (xOwn()) { // 选了 X 自带翻译：先用 X 的，X 没翻的用 Chrome 自带的补，不换成接的那些模型（用户 2026-12-27 定）
       let got = false, had = false;
       art.querySelector('.xls-note')?.remove();
       btn.classList.add('busy');
@@ -294,8 +401,14 @@
           putTr(art, btn, p.el, p.tr, T('X 自带翻译', 'X'), true);
           got = true;
         }
+        // 这里没给译文的（多半是回复）：去那条自己的页面取
+        const left = () => textEls(art).filter((el) => needTl(el) && el.dataset.xlsTr !== 'on' && !xRow(el)), who = (el) => (el.closest('article') === art ? 'main' : 'quote');
+        const want = [...new Set(left().map(who))], r = want.length ? await peek(art, want) : null;
+        for (const el of r ? left() : []) if (r[who(el)] && r[who(el)] !== el.innerText.trim()) { putTr(art, btn, el, r[who(el)], T('X 自带翻译', 'X'), true); got = true; }
+        const rest = art.isConnected ? left() : [], c = rest.length ? await chromeTr(art, btn, rest) : 'no';
+        if (c === 'ok') got = true;
+        if (!got && art.isConnected) { if (c === 'download') askChrome(art, btn, left, !!r); else noX(art, !had && !!r); }
       } finally { btn.classList.remove('busy'); }
-      if (!got) noX(art, had);
       return;
     }
     const todo = textEls(art).filter(needTl);
