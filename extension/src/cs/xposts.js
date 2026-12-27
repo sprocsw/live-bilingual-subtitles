@@ -1188,7 +1188,7 @@
   async function runEdit(form, host, to = '') {
     const sr = host.shadowRoot, btn = sr.querySelector(to ? '.tr' : '.ed'), tip = sr.querySelector('.tip');
     const label = to ? T(`「${TO_LANGS()[to][0]}」`, `“${TO_LANGS()[to][0]}”`) : T('「改」', '“Fix”');
-    const say = (msg) => { tip.textContent = msg; tip.hidden = !msg; clearTimeout(host.xlsTip); if (msg) host.xlsTip = setTimeout(() => { tip.hidden = true; }, 6000); };
+    const say = (msg, ms = 6000) => { tip.textContent = msg; tip.hidden = !msg; clearTimeout(host.xlsTip); if (msg) host.xlsTip = setTimeout(() => { tip.hidden = true; }, ms); };
     if (sr.querySelector('.busy')) return; // 「改」「英」同时只跑一个
     const t = boxOf(form);
     if (!t) return;
@@ -1204,13 +1204,15 @@
       // 长度按 X 的算法（汉字算 2、英文字母算 1）；超过 280 时间线上会折叠
       const size = !r.max ? '' : r.len > r.max ? T(`长度 ${r.len}，还超 ${r.len - r.max}，时间线上会被折叠。再点一次${label}，或自己删一点`, `Length ${r.len}, ${r.len - r.max} over the limit, so the timeline will cut it off. Click ${label} again or trim it yourself`)
         : r.was > r.max ? T(`原来 ${r.was}，压到了 ${r.len}（上限 ${r.max}）`, `Shortened from ${r.was} to ${r.len} (limit ${r.max})`) : T(`长度 ${r.len}，上限 ${r.max}`, `Length ${r.len}, limit ${r.max}`);
-      if (r.text === from.trim()) { say([to ? T(`已经是通顺的${TO_LANGS()[to][1]}，没有要改的`, `This already reads well in ${TO_LANGS()[to][1]}, nothing to change`) : T('已经很顺了，没有要改的', 'This already reads well, nothing to change'), size].filter(Boolean).join(T('。', '. '))); return; }
+      // 顺利改好的一闪就收（用户 2026-12-28：留几秒耽误事）；还超长、换了线路的留久一点，看得清；没改成的照旧 6 秒
+      const ms = r.len > r.max || r.switched ? 2500 : 800;
+      if (r.text === from.trim()) { say([to ? T(`已经是通顺的${TO_LANGS()[to][1]}，没有要改的`, `This already reads well in ${TO_LANGS()[to][1]}, nothing to change`) : T('已经很顺了，没有要改的', 'This already reads well, nothing to change'), size].filter(Boolean).join(T('。', '. ')), ms); return; }
       if (!putText(t, r.text)) { say(T('没能写进输入框，再试一次', 'Couldn’t write to the text box, try again')); return; }
       // 连着点「改」再点「英」：「原」换回最早那版
       const prev = edits.get(t);
       edits.set(t, { from: prev && prev.to === from ? prev.from : from, to: r.text });
       syncOg(form);
-      say([r.switched && T('首选的线路没成功，这次用的是 ', 'Your first choice didn’t work, so this came from ') + r.via, size, r.ref].filter(Boolean).join(T('。', '. ')));
+      say([r.switched && T('首选的线路没成功，这次用的是 ', 'Your first choice didn’t work, so this came from ') + r.via, size, r.ref].filter(Boolean).join(T('。', '. ')), ms);
     } catch (e) { say(T('没改成：', 'Couldn’t do it: ') + (e.message || e)); } finally { btn.classList.remove('busy'); }
   }
   // 「英」跟着设置变：换语言就换字，选「不显示」就藏起来
