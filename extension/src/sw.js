@@ -7,7 +7,7 @@ import { plan, newer, seriesOf, priceTable } from './model-up.js';
 import { canWeb, fillWeb, toResponses, toGemini, collector } from './x-web.js';
 import * as memo from './x-memo.js';
 import { askRules, askChat, guessChat, cleanGuess } from './next-ask.js';
-import { editPrompt, askEditPrompt, shortenPrompt, cleanEdit, xLen, X_MAX, EDIT_LANGS } from './x-edit.js';
+import { editPrompt, askEditPrompt, shortenPrompt, cleanEdit, editDiff, xLen, X_MAX, EDIT_LANGS } from './x-edit.js';
 // 后台：字幕缓存（IndexedDB）、用量统计、给 WebSocket 握手加鉴权头（declarativeNetRequest）
 
 // ---------------- IndexedDB ----------------
@@ -733,7 +733,8 @@ async function compatAsk(cfg, prompt, images, send, more) {
 }
 // Claude 的推理强度：设置里选的优先；空 = 这个模型不支持，不传
 const claudeEffort = (r, effort) => { const e = r.effort ?? effort; return e ? { output_config: { effort: e } } : {}; };
-async function claudeText(r, content, { maxTokens = 4000, effort = 'low' } = {}) {
+const CUT = () => T('太长，没写完就断了', 'too long, the reply was cut off');
+async function claudeText(r, content, { maxTokens = 4000, effort = 'low', whole = false } = {}) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 120000);
   let res, txt;
@@ -754,6 +755,7 @@ async function claudeText(r, content, { maxTokens = 4000, effort = 'low' } = {})
     err.status = res.status;
     throw err;
   }
+  if (whole && d?.stop_reason === 'max_tokens') throw new Error(CUT()); // 「改」：只回了半截，不能换进框里
   if (d?.stop_reason === 'refusal') throw new Error(T('Claude 拒绝处理这条', 'Claude declined to handle this post'));
   return { text: (d?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim(), tok: (d?.usage?.input_tokens || 0) + (d?.usage?.output_tokens || 0) };
 }
@@ -774,6 +776,7 @@ async function xRun(which, prompt, images, opts) {
       if (r.id === 'claude') out = await claudeText(r, xContent('claude', prompt, images), opts);
       else {
         const d = await compatAsk(r.cfg, prompt, images, (b) => compatPost(r.cfg, b));
+        if (opts?.whole && d?.choices?.[0]?.finish_reason === 'length') throw new Error(CUT());
         out = { text: noThink(d?.choices?.[0]?.message?.content || '').trim(), tok: d?.usage?.total_tokens || 0 };
       }
       if (!out.text) throw new Error(T('返回是空的', 'the reply came back empty'));
@@ -848,24 +851,39 @@ async function xTranslate({ texts, langName, id, truncIdx = -1 }) {
 }
 // 「改」：把回复框里的草稿改顺，用草稿自己的语言；去 AI 味规则按设置带不带
 // to：改完写成哪种语言（「英」按钮），空就是原来的语言
-async function xEdit({ text, context, to = '' }) {
+// tight：X 现在不让发（没开会员又超过 280，页面看「回复」按钮判断）。平时不压短，跟原文差不多长（用户 2026-12-28）
+const editRun = (draft) => (prompt, imgs = []) => xRun('ed', prompt, imgs, { maxTokens: Math.max(8000, draft.length * 3), effort: 'low', whole: true });
+async function xEdit({ text, context, to = '', tight = false }) {
   const draft = String(text || '').trim();
   if (!draft) throw new Error(T('回复框是空的', 'The reply box is empty'));
   if (to && !EDIT_LANGS[to]) to = '';
   const { settings } = await chrome.storage.local.get('settings');
-  const skill = settings?.xEditSkill !== false, max = settings?.xEditFit !== false ? X_MAX : 0;
-  const run = (prompt, imgs = []) => xRun('ed', prompt, imgs, { maxTokens: 8000, effort: 'low' });
-  const ctx = typeof context === 'string' ? { text: context ? `我正在回复的帖子：\n${context.slice(0, 1500)}` : '', images: [], ref: '' } : await xEditContext(context, settings);
+  const skill = settings?.xEditSkill !== false, max = settings?.xEditShort || (tight && xLen(draft) > X_MAX) ? X_MAX : 0;
+  const run = editRun(draft);
+  const ctx = typeof context === 'string' ? { text: context ? `我正在回复的帖子：\n${context.slice(0, 1500)}` : '', images: [] } : await xEditContext(context, settings);
   const r = await run(editPrompt({ draft, context: ctx.text, skill, max, to }), ctx.images);
   let out = cleanEdit(r.text, draft, !!to);
-  // 模型数不准长度：这边按 X 的算法数，超了就让它再压，目标一次比一次低。压不动、出错就用目前最短的，由页面提示还超多少
-  for (let i = 0; max && xLen(out) > max && i < 3; i++) {
+  if (max) out = await squeeze(run, out, skill);
+  return { text: out, via: r.via, switched: r.switched, len: xLen(out), max, diff: editDiff(draft, out) };
+}
+// 模型数不准长度：这边按 X 的算法数，超了就让它再压，目标一次比一次低。压不动、出错就用目前最短的，由页面提示还超多少
+async function squeeze(run, text, skill, must = false) {
+  let out = text;
+  for (let i = 0; xLen(out) > X_MAX && i < 3; i++) {
     try {
-      const t = cleanEdit((await run(shortenPrompt({ text: out, skill, max, aim: Math.round(max * (0.86 - i * 0.1)) }))).text, to ? out : draft);
+      const t = cleanEdit((await run(shortenPrompt({ text: out, skill, aim: Math.round(X_MAX * (0.86 - i * 0.1)) }))).text, out);
       if (xLen(t) < xLen(out)) out = t;
-    } catch (e) { break; }
+    } catch (e) { if (must && out === text) throw e; break; }
   }
-  return { text: out, via: r.via, switched: r.switched, len: xLen(out), was: xLen(draft), max, to, ref: ctx.ref };
+  return out;
+}
+// 「短」：把框里的字压到 280 以内。base：用户最早写的那版，数加减字数用
+async function xShort({ text, base = '' }) {
+  const draft = String(text || '').trim();
+  if (!draft) throw new Error(T('回复框是空的', 'The reply box is empty'));
+  const { settings } = await chrome.storage.local.get('settings');
+  const out = await squeeze(editRun(draft), draft, settings?.xEditSkill !== false, true);
+  return { text: out, len: xLen(out), max: X_MAX, diff: editDiff(base || draft, out) };
 }
 // 「问」下面接着问时的「改」：参考是原帖和最近一段回答，用「改」选的那家模型
 async function xAskEdit({ text, post = '', last = '', to = '' }) {
@@ -919,7 +937,7 @@ const fxPost = (t) => {
     quote: t.quote ? { author: t.quote.author?.name || '', handle: '@' + (t.quote.author?.screen_name || ''), text: t.quote.raw_text?.text || t.quote.text || '', images: pics(t.quote) } : null };
 };
 async function xEditContext(c, settings) {
-  if (!c?.target) return { text: '', images: [], ref: '' };
+  if (!c?.target) return { text: '', images: [] };
   let target = c.target, root = c.root || null, known = !!c.onStatus || !!root;
   const okId = (id) => /^\d+$/.test(id || '');
   if (!known && okId(target.id)) {
@@ -944,8 +962,7 @@ async function xEditContext(c, settings) {
     return out.join('\n');
   };
   const parts = root ? [block(known ? '主帖' : '上面的帖子', root, 1500), block('我正在回复的评论', target, 1000)] : [block(known ? '主帖（我正在回复的就是它）' : '我正在回复的帖子', target, 1500)];
-  const ref = (root ? T(`参考了${known ? '主帖' : '上面的帖子'}和你回复的那条评论`, `Used the ${known ? 'main post' : 'post above'} and the comment you’re replying to as context`) : T(`参考了你回复的${known ? '主帖' : '帖子'}`, `Used the ${known ? 'main post' : 'post'} you’re replying to as context`)) + (images.length ? T(`（带了 ${images.length} 张图）`, ` (with ${images.length} image${images.length > 1 ? 's' : ''})`) : '');
-  return { text: parts.filter(Boolean).join('\n\n'), images, ref };
+  return { text: parts.filter(Boolean).join('\n\n'), images };
 }
 // 帖子在时间线上被折叠（"显示更多"）：用 FxTwitter 的公开接口取全文、引用和图片（只传帖子编号）
 async function xFull(id) {
@@ -1529,6 +1546,7 @@ const handlers = {
   'models.act': (msg) => upAct(msg),
   'x.translate': (msg) => xTranslate(msg),
   'x.edit': (msg) => xEdit(msg),
+  'x.short': (msg) => xShort(msg),
   'x.askEdit': (msg) => xAskEdit(msg),
   'x.askNext': (msg) => xAskNext(msg),
   'x.ctxWarm': (msg) => xCtxWarm(msg),

@@ -31,7 +31,7 @@
     xEditTool: true,               // X 回复框、发帖框的「回复」「发帖」左边加「改」：把口述的草稿改顺
     xEditSkill: true,              // 「改」的时候带上去 AI 味规则（x-edit.js 的 LESS_AI_TONE）
     xEditTo: 'en',                 // 「改」右边的「英」：改顺后写成这种语言（en/ja/ko/zh-Hans/zh-Hant/es/fr/de/pt/ru），空就不显示
-    xEditFit: true,                // 「改」完控制在 X 的 280 以内（汉字算 2，英文字母算 1），时间线上不折叠
+    xEditShort: false,             // 「改」总是压到 X 的 280 以内（汉字算 2，英文字母算 1）。关着：跟原文差不多长，X 不让发（没开会员）才压，超过 280 时旁边出现「短」
     xEditVia: 'claude',            // 「改」同上
     tlQwenModel: 'qwen3.8-flash',  // 文字翻译接力里千问用的模型（用上面的千问 Key）；qwen-mt-flash 整批会并句，别用
     tlOpenaiModel: 'gpt-6-luna',   // 文字翻译用的 OpenAI 模型（用上面的 OpenAI Key；12-07 实测一批 10 句约 3.5 秒，译得最好）

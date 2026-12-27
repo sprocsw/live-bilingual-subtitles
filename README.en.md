@@ -21,7 +21,7 @@ If a video plays in a browser tab, click **Sub** for dual subtitles. On X there�
 | X posts | Hold the question bubble | A text box. Ask your own question and get just that answer |
 | X posts | Copy icon | The full text, links and quoted post |
 | X posts | ↓ | The best-quality video or full-size images |
-| X reply and post box | **Fix** | Your rough or dictated draft, cleaned up in the same language and cut to fit X’s limit |
+| X reply and post box | **Fix** | Your rough or dictated draft, cleaned up in the same language. Past 280, click Short to trim it |
 | X reply and post box | **EN** | Your draft rewritten in natural English (other languages available) |
 
 When a question needs it, Ask searches the web first and lists its sources. It also suggests your next question in gray; press Tab to use it. You can turn off either one in the settings.

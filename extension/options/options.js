@@ -58,7 +58,7 @@ async function load() {
   $('#xEditTool').checked = s.xEditTool !== false;
   $('#xEditSkill').checked = s.xEditSkill !== false;
   $('#xEditTo').value = s.xEditTo ?? 'en';
-  $('#xEditFit').checked = s.xEditFit !== false;
+  $('#xEditShort').checked = !!s.xEditShort;
   $('#tlGeminiKey').value = s.tlGeminiKey || '';
   $('#tlBase').value = s.tlCompat.base || '';
   $('#tlModel').value = s.tlCompat.model || '';
@@ -185,7 +185,7 @@ function collect(prev) {
     xEditTool: $('#xEditTool').checked,
     xEditSkill: $('#xEditSkill').checked,
     xEditTo: $('#xEditTo').value,
-    xEditFit: $('#xEditFit').checked,
+    xEditShort: $('#xEditShort').checked,
     tlGeminiKey: $('#tlGeminiKey').value.trim(),
     tlCompat: { base: $('#tlBase').value.trim().replace(/\/+$/, ''), model: $('#tlModel').value.trim(), key: $('#tlKey').value.trim() },
   };

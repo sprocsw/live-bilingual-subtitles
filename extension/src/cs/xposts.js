@@ -1118,10 +1118,13 @@
   const lastBox = new WeakMap(); // 表单 → 最近点过的输入框（一串帖子时有好几个）
   const edits = new WeakMap();   // 输入框 → { from: 原文, to: 改好的 }
   const boxOf = (form) => { const all = composerBoxes(form), l = lastBox.get(form); return all.includes(l) ? l : all[0]; };
-  // 「原」只在框里还是改好的那版时出现：用户又动过字就收起来，免得点了丢掉新改的
+  // 「原」只在框里还是改好的那版时出现：用户又动过字就收起来，免得点了丢掉新改的。「短」只在改完超过 280 时出现
   function syncOg(form) {
     const h = form.querySelector('xls-xedit'), t = boxOf(form), e = t && edits.get(t);
-    if (h && h.dataset.gen === GEN) h.shadowRoot.querySelector('.og').hidden = !(e && e.to === t.value);
+    if (!h || h.dataset.gen !== GEN) return;
+    const now = !!e && e.to === t.value;
+    h.shadowRoot.querySelector('.og').hidden = !(now && e.from !== e.to);
+    h.shadowRoot.querySelector('.sh').hidden = !(now && e.long);
   }
   const onFocus = (e) => { const t = e.target, f = t.tagName === 'TEXTAREA' && t.closest('form'); if (f) { lastBox.set(f, t); syncOg(f); } };
   const onInput = (e) => { const f = e.target.tagName === 'TEXTAREA' && e.target.closest('form'); if (f) syncOg(f); };
@@ -1185,34 +1188,57 @@
   const TO_LANGS = () => ({ en: [T('英', 'EN'), T('英文', 'English')], ja: [T('日', 'JA'), T('日文', 'Japanese')], ko: [T('韩', 'KO'), T('韩文', 'Korean')], 'zh-Hans': [T('中', 'ZH'), T('简体中文', 'Simplified Chinese')], 'zh-Hant': [T('繁', 'ZH-T'), T('繁体中文', 'Traditional Chinese')],
     es: [T('西', 'ES'), T('西班牙文', 'Spanish')], fr: [T('法', 'FR'), T('法文', 'French')], de: [T('德', 'DE'), T('德文', 'German')], pt: [T('葡', 'PT'), T('葡萄牙文', 'Portuguese')], ru: [T('俄', 'RU'), T('俄文', 'Russian')] });
   const editTo = () => { const v = settings?.xEditTo ?? 'en'; return TO_LANGS()[v] ? v : ''; };
-  async function runEdit(form, host, to = '') {
-    const sr = host.shadowRoot, btn = sr.querySelector(to ? '.tr' : '.ed'), tip = sr.querySelector('.tip');
-    const label = to ? T(`「${TO_LANGS()[to][0]}」`, `“${TO_LANGS()[to][0]}”`) : T('「改」', '“Fix”');
+  const X_FOLD = 280; // X 的算法：汉字算 2、英文字母算 1。超过这个，会员能发、时间线上折叠；没开会员发不出去
+  // X 让不让发：看它自己的「回复」「发帖」按钮，不用查账号是不是会员（2026-12-28 在会员号上看过：300 能点，25010 点不了）
+  const cantSend = (form) => { const b = submitBtn(form); return !!b && (b.disabled || b.getAttribute('aria-disabled') === 'true'); };
+  // to：改完写成哪种语言。short：点的是「短」，只压到 280 以内
+  async function runEdit(form, host, to = '', short = false) {
+    const sr = host.shadowRoot, btn = sr.querySelector(short ? '.sh' : to ? '.tr' : '.ed'), tip = sr.querySelector('.tip');
+    const label = short ? T('「短」', '“Short”') : to ? T(`「${TO_LANGS()[to][0]}」`, `“${TO_LANGS()[to][0]}”`) : T('「改」', '“Fix”');
     const say = (msg, ms = 6000) => { tip.textContent = msg; tip.hidden = !msg; clearTimeout(host.xlsTip); if (msg) host.xlsTip = setTimeout(() => { tip.hidden = true; }, ms); };
-    if (sr.querySelector('.busy')) return; // 「改」「英」同时只跑一个
+    if (sr.querySelector('.busy')) return; // 几个按钮同时只跑一个
     const t = boxOf(form);
     if (!t) return;
     const from = t.value;
     if (!from.trim()) { say(T(`先写点东西，再点${label}`, `Write something first, then click ${label}`)); return; }
+    // 连着点「改」再点「英」「短」：「原」换回最早那版
+    const prev = edits.get(t), base = prev && prev.to === from ? prev.from : from;
+    const moved = () => say(T(`改的时候你又动了字，没有替换。再点一次${label}`, `You changed the text while it was working, so nothing was replaced. Click ${label} again`));
+    const put = (r) => {
+      if (r.text !== t.value.trim() && !putText(t, r.text)) { say(T('没能写进输入框，再试一次', 'Couldn’t write to the text box, try again')); return false; }
+      edits.set(t, { from: base, to: t.value, long: r.len > X_FOLD });
+      syncOg(form);
+      return true;
+    };
     say('');
     btn.classList.add('busy');
     try {
-      const r = await XLS.bg('x.edit', { text: from, context: replyContext(form, t), to });
+      let r = await XLS.bg(short ? 'x.short' : 'x.edit', short ? { text: from, base } : { text: from, context: replyContext(form, t), to, tight: cantSend(form) });
       if (!r) return;
       if (!t.isConnected) return; // 已经发出去或关掉了
-      if (t.value !== from) { say(T(`改的时候你又动了字，没有替换。再点一次${label}`, `You changed the text while it was working, so nothing was replaced. Click ${label} again`)); return; }
-      // 长度按 X 的算法（汉字算 2、英文字母算 1）；超过 280 时间线上会折叠
-      const size = !r.max ? '' : r.len > r.max ? T(`长度 ${r.len}，还超 ${r.len - r.max}，时间线上会被折叠。再点一次${label}，或自己删一点`, `Length ${r.len}, ${r.len - r.max} over the limit, so the timeline will cut it off. Click ${label} again or trim it yourself`)
-        : r.was > r.max ? T(`原来 ${r.was}，压到了 ${r.len}（上限 ${r.max}）`, `Shortened from ${r.was} to ${r.len} (limit ${r.max})`) : T(`长度 ${r.len}，上限 ${r.max}`, `Length ${r.len}, limit ${r.max}`);
+      if (t.value !== from) { moved(); return; }
+      const via = r.switched ? T('首选的线路没成功，这次用的是 ', 'Your first choice didn’t work, so this came from ') + r.via : '';
+      if (!put(r)) return;
+      // 草稿没超、改完（多半是写成外文）超了，X 又不让发：接着压
+      if (!r.max && r.len > X_FOLD) {
+        const now = t.value;
+        await new Promise((res) => setTimeout(res, 400)); // 等 X 数完字数、更新按钮
+        if (t.isConnected && t.value === now && cantSend(form)) {
+          const s = await XLS.bg('x.short', { text: now, base: from });
+          if (!s || !t.isConnected) return;
+          if (t.value !== now) { moved(); return; }
+          r = s;
+          if (!put(r)) return;
+        }
+      }
+      // 灰条只说加减了多少字（用户 2026-12-28）；换了语言比不出加减，说写成了多少
+      const { add, del, total, word, same } = r.diff, u = word ? T('个词', 'words') : T('字', 'characters');
+      const what = r.text === from.trim() ? (short ? '' : T('很清楚，不用改', 'Already clear, nothing to change'))
+        : to && !same ? T(`写成了 ${total} ${word ? u : '个字'}`, `Now ${total} ${u}`)
+        : add || del ? [add && T(`加了 ${add} ${u}`, `${add} ${u} added`), del && T(`减了 ${del} ${u}`, `${del} ${u} removed`)].filter(Boolean).join(T('，', ', ')) : T('只动了标点', 'Only punctuation changed');
+      const over = r.max && r.len > r.max ? T(`还超 ${r.len - r.max}，再点一次${label}，或自己删一点`, `Still ${r.len - r.max} over. Click ${label} again or trim it yourself`) : '';
       // 顺利改好的一闪就收（用户 2026-12-28：留几秒耽误事）；还超长、换了线路的留久一点，看得清；没改成的照旧 6 秒
-      const ms = r.len > r.max || r.switched ? 2500 : 800;
-      if (r.text === from.trim()) { say([to ? T(`已经是通顺的${TO_LANGS()[to][1]}，没有要改的`, `This already reads well in ${TO_LANGS()[to][1]}, nothing to change`) : T('已经很顺了，没有要改的', 'This already reads well, nothing to change'), size].filter(Boolean).join(T('。', '. ')), ms); return; }
-      if (!putText(t, r.text)) { say(T('没能写进输入框，再试一次', 'Couldn’t write to the text box, try again')); return; }
-      // 连着点「改」再点「英」：「原」换回最早那版
-      const prev = edits.get(t);
-      edits.set(t, { from: prev && prev.to === from ? prev.from : from, to: r.text });
-      syncOg(form);
-      say([r.switched && T('首选的线路没成功，这次用的是 ', 'Your first choice didn’t work, so this came from ') + r.via, size, r.ref].filter(Boolean).join(T('。', '. ')), ms);
+      say([via, what, over].filter(Boolean).join(T('。', '. ')), over || via ? 2500 : 800);
     } catch (e) { say(T('没改成：', 'Couldn’t do it: ') + (e.message || e)); } finally { btn.classList.remove('busy'); }
   }
   // 「英」跟着设置变：换语言就换字，选「不显示」就藏起来
@@ -1234,10 +1260,11 @@
         host = document.createElement('xls-xedit');
         host.dataset.gen = GEN;
         const sr = host.attachShadow({ mode: 'open' });
-        sr.innerHTML = T(`<style>${ECSS}</style><button class="og" type="button" title="换回改之前的原文" hidden>原</button><button class="ed" type="button" title="把这段话改顺：改错别字、去口头禅，不会发出去">改</button><button class="tr" type="button" hidden></button><div class="tip" role="status" hidden></div>`, `<style>${ECSS}</style><button class="og" type="button" title="Go back to your original text" hidden>Undo</button><button class="ed" type="button" title="Clean this up: fix typos and drop filler words. Nothing gets posted">Fix</button><button class="tr" type="button" hidden></button><div class="tip" role="status" hidden></div>`);
+        sr.innerHTML = T(`<style>${ECSS}</style><button class="og" type="button" title="换回改之前的原文" hidden>原</button><button class="sh" type="button" title="压到 280 以内，时间线上不用点「显示更多」就能看全" hidden>短</button><button class="ed" type="button" title="把这段话改顺：改错别字、去口头禅，不会发出去">改</button><button class="tr" type="button" hidden></button><div class="tip" role="status" hidden></div>`, `<style>${ECSS}</style><button class="og" type="button" title="Go back to your original text" hidden>Undo</button><button class="sh" type="button" title="Cut this to 280, so people can read it all without clicking “Show more”" hidden>Short</button><button class="ed" type="button" title="Clean this up: fix typos and drop filler words. Nothing gets posted">Fix</button><button class="tr" type="button" hidden></button><div class="tip" role="status" hidden></div>`);
         const h = host;
         sr.querySelector('.ed').addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) runEdit(form, h); });
         sr.querySelector('.tr').addEventListener('click', (e) => { e.preventDefault(); stop(e); const to = editTo(); if (e.isTrusted && to) runEdit(form, h, to); });
+        sr.querySelector('.sh').addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) runEdit(form, h, '', true); });
         sr.querySelector('.og').addEventListener('click', (e) => { e.preventDefault(); stop(e); const t = boxOf(form), x = t && edits.get(t); if (e.isTrusted && x && t.value === x.to) { putText(t, x.from); syncOg(form); } });
         // 按下时不抢输入框的光标；也不让 X 以为点了帖子
         host.addEventListener('mousedown', (e) => { e.preventDefault(); stop(e); });
