@@ -121,6 +121,13 @@
     for (const sp of art.querySelectorAll('span[id$="-text"]')) { const d = sp.closest('div[dir]'); if (d && art.contains(d)) set.add(d); }
     // 引用帖里 X 自动翻过的正文连 id 都没有：认 div[dir].text-body，排除作者名（在 [data-xp-author] 的链接里）
     for (const d of art.querySelectorAll('article div[dir].text-body')) if (!d.closest('[data-xp-author], a')) set.add(d);
+    // 详情页的主帖被 X 自动翻过以后，正文只剩 div[dir].text-lead，没有 id 也没有 lang（2026-12-28 真实页面）：认「显示原文」那一行的下一个
+    for (const ic of art.querySelectorAll('[data-icon="icon-logo-grok"]')) {
+      if (ic.closest('button, a')) continue;
+      let row = ic.parentElement;
+      while (row && row !== art && !row.nextElementSibling?.matches('div[dir]')) row = row.parentElement;
+      if (row && row !== art && xSwitch(row)) set.add(row.nextElementSibling);
+    }
     return [...set].filter((el) => ownPost(el) === art && !el.closest('.xls-tr'))
       .filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)));
   };
