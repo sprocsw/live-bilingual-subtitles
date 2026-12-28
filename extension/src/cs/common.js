@@ -21,7 +21,7 @@
     tlClaudeModel: 'claude-sonnet-5-5', // 文字翻译用的 Claude 模型（Claude Key 走账户赠金）；12-07 实测 Haiku 5.5 会把两句并成一句再补一句，对不上字幕，Sonnet 5.5 一一对应、约 4 秒
     xPostTools: true,              // X 帖子右上角加「翻」、复制、下载、「问」几个按钮
     xAskWeb: true,                 // 「问」需要时上网查（各家自带的搜索），下面列来源
-    xMemoDays: 30,                 // 帖子的翻译、分析、问答存多少天（多少天没打开就清理），0 = 不保存
+    xMemoDays: 90,                 // 帖子的翻译、分析、问答存多少天（多少天没打开就清理），0 = 不保存
     xAskNext: true,                // 「问」回答完，在输入框里用灰字猜一个下一问，按 Tab 用它
     xDlAsk: true,                  // 下载按钮：每次问存到哪里（一个文件弹保存窗口，多个选一次文件夹）；关掉就直接存进「下载」文件夹
     xTranslateVia: 'claude',       // 「翻」先用哪家：claude | openai | gemini | qwen | compat（其他模型）| cpa（本机 CPA）。没 Key 或出错自动换别家；模型、强度见 route-core.js X_FEATS

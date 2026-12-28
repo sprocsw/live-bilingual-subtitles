@@ -47,7 +47,7 @@ async function load() {
   $('#xPostTools').checked = s.xPostTools !== false;
   $('#xAskWeb').checked = s.xAskWeb !== false;
   $('#xAskNext').checked = s.xAskNext !== false;
-  $('#xMemoDays').value = memoWas = String(s.xMemoDays ?? 30);
+  $('#xMemoDays').value = memoWas = String(s.xMemoDays ?? 90);
   $('#xDlAsk').checked = s.xDlAsk !== false;
   $('#xModelAuto').checked = s.xModelAuto !== false;
   $('#key-cpa').value = s.keys.cpa || '';
@@ -852,7 +852,7 @@ async function fillFromBackupFile() {
   if (typeof j.geminiFreeTier === 'boolean' && !had.gemini && keys.gemini) s.geminiFreeTier = j.geminiFreeTier;
   if (j.qwen?.region && !had.qwen && keys.qwen) s.qwen = { region: j.qwen.region, workspaceId: j.qwen.workspaceId || '' };
   s.keys = keys;
-  await chrome.storage.local.set(old ? { settings: s } : { settings: s, settingsRev: 5 });
+  await chrome.storage.local.set(old ? { settings: s } : { settings: s, settingsRev: 6 });
   return n;
 }
 

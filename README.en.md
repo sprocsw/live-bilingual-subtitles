@@ -26,7 +26,7 @@ If a video plays in a browser tab, click **Sub** for dual subtitles. On X there�
 
 When a question needs it, Ask searches the web first and lists its sources. It also suggests your next question in gray; press Tab to use it. You can turn off either one in the settings.
 
-Posts you've asked about or translated are remembered for 30 days after you last open them, so you can come back and keep asking without paying again. They're saved only in your browser. In the settings you can change how long, delete them all, or turn saving off.
+Posts you've asked about or translated are remembered for 90 days after you last open them, so you can come back and keep asking without paying again. Everything you've asked about is listed under "Asked" on X's History page, where you can search and delete. They're saved only in your browser. In the settings you can change how long, delete them all, or turn saving off.
 
 Translate can use X’s own translation too: pick **X’s own** under Settings → X posts → Which model to use. It’s free, needs no key, and shows the translation under the original. Works on replies too, right in the list; they take a few seconds longer. Posts X doesn’t translate use Chrome’s built-in translation, also free. The models you’ve added keys for aren’t used.
 

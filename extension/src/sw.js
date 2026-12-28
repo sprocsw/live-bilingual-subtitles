@@ -110,17 +110,20 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // 设置升级（插件重载/更新时跑一次）：v2 = 文字翻译改成接力；实时同传恢复"省钱自动换"（12-07 测千问时临时关过）
 async function migrateSettings() {
   const { settings, settingsRev = 0 } = await chrome.storage.local.get(['settings', 'settingsRev']);
-  if (!settings || settingsRev >= 5) return;
+  if (!settings || settingsRev >= 6) return;
+  // rev 6（12-28）：帖子的记录默认从 30 天改成 90 天；设置是整份存的，分不出 30 是默认还是自己选的，一起改
+  if (settings.xMemoDays === 30) settings.xMemoDays = 90;
+  if (settingsRev === 5) return void await chrome.storage.local.set({ settings, settingsRev: 6 });
   if (settingsRev < 3) toTiers(settings, settingsRev);
   // rev 5（12-24）：没存过「翻译成」的老用户，之前一直是简体中文，写死成简体中文；新装的才跟着浏览器语言
   if (!settings.targetLang) settings.targetLang = 'zh-Hans';
-  if (settingsRev === 4) return void await chrome.storage.local.set({ settings, settingsRev: 5 });
+  if (settingsRev === 4) return void await chrome.storage.local.set({ settings, settingsRev: 6 });
   // rev 4（12-23）：去掉 22codex，把它的 Key、模型、固定选择都清掉
   if (settings.keys) delete settings.keys.relay22;
   delete settings.tlRelayModel;
   const tx4 = settings.tiers?.text;
   if (tx4) { tx4.off = (tx4.off || []).filter((x) => x !== 'relay22'); if (tx4.pick === 'relay22') Object.assign(tx4, { mode: 'auto', pick: '' }); }
-  await chrome.storage.local.set({ settings, settingsRev: 5 });
+  await chrome.storage.local.set({ settings, settingsRev: 6 });
 }
 function toTiers(settings, settingsRev) {
   if (settingsRev < 2) {
@@ -167,7 +170,7 @@ async function importLocalKeys() {
   if (typeof file.geminiFreeTier === 'boolean' && !settings.keys?.gemini && keys.gemini) settings.geminiFreeTier = file.geminiFreeTier;
   if (file.qwen?.region && !settings.keys?.qwen && keys.qwen) settings.qwen = { region: file.qwen.region, workspaceId: file.qwen.workspaceId || '' };
   settings.keys = keys;
-  await chrome.storage.local.set(old ? { settings } : { settings, settingsRev: 5 });
+  await chrome.storage.local.set(old ? { settings } : { settings, settingsRev: 6 });
   return n;
 }
 self.importLocalKeys = importLocalKeys; // 测试用
@@ -187,7 +190,7 @@ async function reinjectX() {
     const target = { tabId: t.id };
     try {
       await chrome.scripting.executeScript({ target, func: () => { globalThis.XLS = globalThis.XLSI18N = undefined; } }); // 用新的命名空间，不沿用旧脚本的
-      await chrome.scripting.executeScript({ target, files: ['src/i18n.js', 'src/route-core.js', 'src/cs/common.js', 'src/cs/xposts.js'] });
+      await chrome.scripting.executeScript({ target, files: ['src/i18n.js', 'src/route-core.js', 'src/cs/common.js', 'src/cs/xhistory.js', 'src/cs/xposts.js'] });
     } catch (e) {}
   }
 }
@@ -1530,7 +1533,7 @@ const upAct = ({ act, line, from, to }) => upTurn(async () => {
   return up;
 });
 
-// ---------------- X 帖子的记录（x-memo.js）：多少天没打开就自动清理，默认 30 天 ----------------
+// ---------------- X 帖子的记录（x-memo.js）：多少天没打开就自动清理，默认 90 天 ----------------
 const memoDays = async () => (await chrome.storage.local.get('settings')).settings?.xMemoDays ?? memo.MEMO_DAYS;
 // 后台每次醒来最多清一次。「不保存」由设置页当场清空，这里不管（免得选错了一下全没了）
 memoDays().then((d) => (d > 0 ? memo.prune(d) : 0)).catch(() => {});
@@ -1540,6 +1543,9 @@ const handlers = {
   'x.memoGet': async ({ key }, sender) => { const d = await memoOn(sender); return d ? memo.get(key, d) : null; },
   'x.memoPut': async ({ key, rec }, sender) => { const d = await memoOn(sender); return d ? memo.put(key, rec, d) : null; },
   'x.memoKeys': async (_, sender) => { const d = await memoOn(sender); return d ? memo.askedKeys(d) : []; },
+  'x.askedList': async (_, sender) => { const d = await memoOn(sender); return { on: d > 0, list: d ? await memo.list(d) : [] }; },
+  'x.memoDel': ({ key }) => memo.del(key),
+  'x.memoBack': async ({ rec }, sender) => { if (await memoOn(sender)) await memo.back(rec); },
   'x.memoStat': async () => memo.stat(await memoDays()),
   'x.memoClear': async () => { await memo.clear(); await chrome.storage.local.set({ xMemoCleared: Date.now() }); }, // 已经打开的 X 页面看到这个，把手里的也丢掉
   'models.check': ({ force }) => modelCheck(!!force),

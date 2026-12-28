@@ -47,9 +47,9 @@
   async function save(c) {
     if (!c.key || c.gen !== gen || !memoOn()) return;
     const n = c.an, an = n && (n.text || n.turns.length) ? { text: n.text, src: n.src, via: n.via, at: n.at, ctx: n.ctx, hide: n.hide, next: n.next, turns: n.turns.map(pick) } : null;
-    const r = await XLS.bg('x.memoPut', { key: c.key, rec: { tr: [...c.tr], via: c.via, an } }).catch(() => null); // 存不上不影响用
+    const r = await XLS.bg('x.memoPut', { key: c.key, rec: { tr: [...c.tr], via: c.via, an, ...(c.who ? { who: c.who } : {}) } }).catch(() => null); // 存不上不影响用
     if (r?.up) c.up = r.up;
-    if (r?.asked && c.gen === gen) { asked.add(c.key); showAllAsked(); }
+    if (r?.asked && c.gen === gen) { asked.add(c.key); showAllAsked(); hist.refresh(); }
   }
   // 打开前先取存下来的：别的标签页里刚问过的也能接上。最多等 2 秒，取不到就用页面上记着的
   async function recall(c) {
@@ -71,7 +71,7 @@
     gen++; cache.clear(); asked.clear();
     for (const art of [...running.keys()]) stopRun(art);
     for (const b of document.querySelectorAll('.xls-an')) { const an = b.closest('article')?.querySelector('xls-xbtns')?.shadowRoot?.querySelector('.an'); b.remove(); an?.classList.remove('on', 'busy'); }
-    showAllAsked();
+    showAllAsked(); hist.refresh();
   }
   const ago = (at) => { const h = (Date.now() - at) / 36e5, d = Math.floor(h / 24), n = d || Math.floor(h); return !(h >= 1) ? '' : d ? T(`${n} 天前`, `${n} day${n > 1 ? 's' : ''} ago`) : T(`${n} 小时前`, `${n} hour${n > 1 ? 's' : ''} ago`); };
   const langLabel = (code) => { try { return new Intl.DisplayNames([T('zh-Hans', 'en')], { type: 'language' }).of(code) || code; } catch (e) { return code; } };
@@ -688,9 +688,16 @@
   }
   const anTitle = (via, more = '') => T(`帖子分析 · ${via}${more}`, `Post explained · ${via}${more}`);
   const postMsg = (art) => ({ post: { ...readPost(art), parent: parentPost(art) }, id: postId(art) });
+  // 「历史」页的「提问」列表上要显示的：作者、头像、正文、第一张图
+  function whoOf(art) {
+    const p = readPost(art), pic = p.images[0];
+    const face = [...art.querySelectorAll('img[src*="/profile_images/"]')].find((i) => i.closest('article') === art);
+    return { author: p.author, handle: p.handle, text: p.text.slice(0, 600), avatar: face?.src || '', pic: pic?.url || '', video: !!pic?.video };
+  }
   function cacheOf(art) {
     const id = postId(art) || '', key = id + '|' + settings.targetLang;
     const c = cache.get(key) || { key: id && key, gen, tr: new Map() };
+    c.who ||= whoOf(art);
     cache.set(key, c);
     return c;
   }
@@ -1095,8 +1102,11 @@
       if (h && h.dataset.gen === GEN && h.shadowRoot) showAsked(art, h.shadowRoot.querySelector('.an'));
     }
   };
+  // 「历史」页的「提问」（xhistory.js）
+  const hist = XLS.xHistory({ GEN, testPage, md, srcHtml, ago,
+    gone: (key) => { asked.delete(key); cache.delete(key); }, back: (key) => { asked.add(key); } });
   loadAsked();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAsked(); }); // 别的标签页里可能刚问过
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadAsked(); hist.refresh(); } }); // 别的标签页里可能刚问过
 
   // ---------- 「改」 ----------
   // 2026-12-14 看的真实页面：回复框、回复弹窗、主页发帖框都是 <form> 里的 <textarea>，外层或里层有 data-composer；
@@ -1276,7 +1286,7 @@
   }
 
   // 换了界面语言：拆掉自己的按钮重画
-  XLSI18N.onChange(() => { for (const h of document.querySelectorAll('xls-xbtns, xls-xedit, xls-xview')) if (h.dataset.gen === GEN) h.remove(); if (XLS.alive()) scan(); });
+  XLSI18N.onChange(() => { for (const h of document.querySelectorAll('xls-xbtns, xls-xedit, xls-xview')) if (h.dataset.gen === GEN) h.remove(); hist.redraw(); if (XLS.alive()) scan(); });
 
   let pending = false;
   const scan = () => {
@@ -1285,12 +1295,14 @@
       mo.disconnect();
       document.removeEventListener('focusin', onFocus, true); document.removeEventListener('input', onInput, true);
       for (const h of document.querySelectorAll('xls-xbtns, xls-xedit, xls-xview')) if (h.dataset.gen === GEN) h.remove();
+      hist.destroy();
       return;
     }
     if (!settings) return;
     for (const art of allPosts()) decorate(art);
     decorateViewer();
     decorateComposers();
+    hist.sync(settings.xPostTools !== false);
   };
   const mo = new MutationObserver(() => { if (!pending) { pending = true; setTimeout(scan, 250); } });
   mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['lang'] });
