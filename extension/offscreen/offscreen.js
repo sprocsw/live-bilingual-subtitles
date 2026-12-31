@@ -88,6 +88,8 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'cap.active': setActive(m.subId, m.on); return { ok: true };
       case 'cap.duck': duck(m.tabId, m.on); return { ok: true };
       case 'cap.dub': dub(m.tabId, m.b64, m.rate); return { ok: true };
+      case 'gif.make': return GIF.make(m);
+      case 'gif.part': return GIF.part(m);
       case 'local.asr': return LOCAL.asr(m);
       case 'local.tl': return LOCAL.tl(m);
       case 'local.get': return LOCAL.get(m);

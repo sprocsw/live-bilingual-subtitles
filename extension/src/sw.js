@@ -2,7 +2,7 @@ import './i18n.js'; // 设置 globalThis.T、globalThis.XLSI18N（界面语言�
 import './route-core.js'; // 设置 globalThis.XLSRoute
 import { toSentences, secOf } from './la-core.js';
 import { copyText, askedText } from './x-copy.js';
-import { mediaPlan, mediaUrlOk } from './x-media.js';
+import { mediaPlan, mediaUrlOk, isGif } from './x-media.js';
 import { plan, newer, seriesOf, priceTable } from './model-up.js';
 import { canWeb, fillWeb, toResponses, toGemini, collector } from './x-web.js';
 import * as memo from './x-memo.js';
@@ -1071,18 +1071,33 @@ async function markDone(marks) {
   if (ids.length > 5000) for (const k of ids.sort((x, y) => xDone[x] - xDone[y]).slice(0, ids.length - 5000)) delete xDone[k];
   await chrome.storage.local.set({ xDone });
 }
+// 动图转 GIF：在离屏页面里转。取不到文件（服务器不给）和转不了分开说：转不了的，外面会改存 MP4
+async function xGif({ url }) {
+  if (!isGif(url)) throw new Error('bad url');
+  const dev = devUrl(await useSettings(), 'gif'); // 自动测试用的假服务器
+  await ensureOffscreen();
+  const r = await offscreen({ type: 'gif.make', url: dev ? dev + '/' + url.split('/').pop() : url });
+  if (r.http) throw Object.assign(new Error(T('服务器返回 ', 'the server returned ') + r.http), { http: true });
+  return r;
+}
+const toMp4 = (name) => name.replace(/\.gif$/i, '.mp4');
 // 不问位置：交给浏览器存进「下载」文件夹，重名自动加编号。marks 是要打对号的编号：这批全部存完才打
 async function xSave({ files, marks = [] }) {
   const list = (files || []).filter((f) => mediaUrlOk(f.url) && f.name);
   if (!list.length) throw new Error(T('没有能下的文件', 'Nothing to download'));
+  let asMp4 = 0;
+  for (const f of list) {
+    if (!f.gif) continue;
+    try { f.from = (await xGif(f)).url; } catch (e) { console.warn('gif', e.message); f.name = toMp4(f.name); asMp4++; }
+  }
   return dlTurn(async () => {
-    const ids = await Promise.all(list.map((f) => chrome.downloads.download({ url: f.url, filename: f.name, saveAs: false, conflictAction: 'uniquify' })));
+    const ids = await Promise.all(list.map((f) => chrome.downloads.download({ url: f.from || f.url, filename: f.name, saveAs: false, conflictAction: 'uniquify' })));
     if (marks.length) {
       const { xDl = [] } = await chrome.storage.session.get('xDl');
       await chrome.storage.session.set({ xDl: [...xDl, { marks, left: ids }] });
       for (const d of await Promise.all(ids.map((n) => chrome.downloads.search({ id: n })))) if (d[0]) await dlSettle(d[0].id, d[0].state); // 小文件可能已经下完了
     }
-    return { n: ids.length };
+    return { n: ids.length, asMp4 };
   });
 }
 async function dlSettle(dlId, state) {
@@ -1631,6 +1646,8 @@ const handlers = {
   'x.copy': (msg) => xCopy(msg),
   'x.media': (msg) => xMedia(msg),
   'x.save': (msg) => xSave(msg),
+  'x.gif': (msg) => xGif(msg).then(null, (e) => ({ err: e.message, http: !!e.http })),
+  'x.gifPart': ({ id, i }) => offscreen({ type: 'gif.part', id, i }),
   'x.artImage': (msg) => artImage(msg),
   'x.done': (msg) => dlTurn(() => markDone(msg.marks)),
   'cache.get': ({ key }) => getTrack(key),

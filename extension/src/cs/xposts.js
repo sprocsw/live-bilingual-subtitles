@@ -892,13 +892,42 @@
   } catch (e) {}
 
   // 把一个地址的内容边下边写进文件；没下完就把半个文件删掉
-  async function writeTo(h, url) {
+  // f：下载清单里的一项；动图先转成 GIF 再写（用户在保存窗口里把后缀改成 .mp4 的，就照样给 MP4）
+  async function writeTo(h, f) {
+    const url = f.url;
     try {
+      if (f.gif && !/\.mp4$/i.test(h.name)) {
+        const b = await gifParts(url);
+        const w = await h.createWritable();
+        for (const x of b) await w.write(x);
+        return void await w.close();
+      }
       const r = await fetch(url, { credentials: 'omit' });
       if (!r.ok) throw new Error(T('服务器返回 ', 'the server returned ') + r.status);
       await r.body.pipeTo(await h.createWritable());
     } catch (e) { await h.remove?.().catch(() => {}); throw e; }
   }
+  // 写进选好的那个文件；动图转不了时，那个 .gif 不留，把 MP4 存进「下载」文件夹
+  async function saveTo(h, f) {
+    try { await writeTo(h, f); return T(`已存好「${h.name}」`, `Saved “${h.name}”`); } catch (e) {
+      if (!e.noGif) throw e;
+      if (!(await XLS.bg('x.save', { files: [{ url: f.url, name: h.name.replace(/\.\w+$/, '') + '.mp4' }] }))) throw new Error(GONE());
+      return T('没转成 GIF，已把 MP4 存到「下载」文件夹', 'Couldn’t convert to GIF, so the MP4 was saved to your Downloads folder');
+    }
+  }
+  async function gifParts(url) {
+    const g = await XLS.bg('x.gif', { url });
+    if (!g) throw new Error(GONE());
+    if (g.err) throw Object.assign(new Error(g.err), { noGif: !g.http }); // noGif：文件拿到了但转不了，改存 MP4
+    const out = [];
+    for (let i = 0; i < g.parts; i++) {
+      const { b64 } = await XLS.bg('x.gifPart', { id: g.id, i }), s = atob(b64), u = new Uint8Array(s.length);
+      for (let k = 0; k < s.length; k++) u[k] = s.charCodeAt(k);
+      out.push(u);
+    }
+    return out;
+  }
+  const vidExt = (u) => (/\/tweet_video/.test(u || '') ? '.gif' : '.mp4'); // 页面上只看得到封面：动图的封面地址里有 tweet_video_thumb
   // 往选好的文件夹里存一个文件，重名就加 (2)
   async function saveInto(dir, f) {
     const [, stem, ext] = f.name.match(/^(.*)(\.\w+)$/s) || [0, f.name, ''];
@@ -907,8 +936,13 @@
       try { await dir.getFileHandle(name); } catch (e) { if (e.name === 'NotFoundError') break; throw e; }
       name = `${stem} (${i})${ext}`;
     }
-    await writeTo(await dir.getFileHandle(name, { create: true }), f.url);
+    try { await writeTo(await dir.getFileHandle(name, { create: true }), f); } catch (e) {
+      if (!e.noGif) throw e;
+      await saveInto(dir, { ...f, gif: false, name: stem + '.mp4' });
+      return true;
+    }
   }
+  const AS_MP4 = () => T('（没转成 GIF，存的是 MP4）', ' (couldn’t convert to GIF, saved as MP4)');
   const GONE = () => T('插件刚更新过，刷新页面再试', 'The extension was just updated. Refresh the page and try again');
   async function downloadPost(art, btn) {
     if (btn.classList.contains('busy')) return;
@@ -927,7 +961,7 @@
           else {
             const q = await XLS.bg('x.media', { post, id, quick: true });
             if (!q) throw new Error(GONE());
-            file = await window.showSaveFilePicker({ id: 'xls-x-media', startIn: 'downloads', suggestedName: q.files[0]?.name || q.base + '.mp4' });
+            file = await window.showSaveFilePicker({ id: 'xls-x-media', startIn: 'downloads', suggestedName: q.files[0]?.name || q.base + vidExt([...(post.images || []), ...(post.quote?.images || [])][0]?.url) });
           }
         } catch (e) {
           if (e.name === 'AbortError') return; // 自己点了取消
@@ -942,23 +976,25 @@
       if (!r.files.length) { await file?.remove?.().catch(() => {}); throw new Error(miss || T('没找到能下的图片或视频', 'no image or video to download')); }
       let done = '', rest = r.files;
       if (file) {
-        await writeTo(file, r.files[0].url);
-        done = T(`已存好「${file.name}」`, `Saved “${file.name}”`);
+        if (r.files[0].gif) showNote(art, T('正在转成 GIF…', 'Converting to GIF…'), true);
+        done = await saveTo(file, r.files[0]);
         rest = r.files.slice(1); // 页面上只看到一个，取回来却有好几个：其余的存进「下载」
       } else if (dir) {
-        const bad = [];
+        const bad = []; let asMp4 = false;
         for (const [i, f] of r.files.entries()) {
           showNote(art, T(`正在下载 ${i + 1}/${r.files.length}…`, `Downloading ${i + 1}/${r.files.length}…`), true);
-          try { await saveInto(dir, f); } catch (e) { bad.push(T(`第 ${i + 1} 个（${e.message || e}）`, `no. ${i + 1} (${e.message || e})`)); }
+          try { if (f.gif) showNote(art, T(`正在下载 ${i + 1}/${r.files.length}，转成 GIF…`, `Downloading ${i + 1}/${r.files.length}, converting to GIF…`), true); if (await saveInto(dir, f)) asMp4 = true; } catch (e) { bad.push(T(`第 ${i + 1} 个（${e.message || e}）`, `no. ${i + 1} (${e.message || e})`)); }
         }
         if (bad.length) throw new Error(T(`${r.files.length - bad.length} 个存好了，${bad.length} 个没下成：${bad.join('、')}${miss ? '；' + miss : ''}`, `${r.files.length - bad.length} saved, ${bad.length} failed: ${bad.join(', ')}${miss ? '; ' + miss : ''}`));
-        done = T(`${r.files.length} 个文件已存到「${dir.name}」`, `${r.files.length} files saved to “${dir.name}”`);
+        done = T(`${r.files.length} 个文件已存到「${dir.name}」`, `${r.files.length} files saved to “${dir.name}”`) + (asMp4 ? AS_MP4() : '');
         rest = [];
       }
       if (rest.length) {
         // 全部存完由后台打对号（有视频没取到的不打）
-        if (!(await XLS.bg('x.save', { files: rest, marks: miss ? [] : [id] }))) throw new Error(GONE());
-        done = [done, T(`${file ? '另外 ' : ''}${rest.length} 个文件正在存到「下载」文件夹`, `${rest.length} ${file ? 'more ' : ''}file${rest.length > 1 ? 's' : ''} being saved to your Downloads folder`)].filter(Boolean).join(T('；', '; '));
+        if (rest.some((f) => f.gif)) showNote(art, T('正在转成 GIF…', 'Converting to GIF…'), true);
+        const sv = await XLS.bg('x.save', { files: rest, marks: miss ? [] : [id] });
+        if (!sv) throw new Error(GONE());
+        done = [done, T(`${file ? '另外 ' : ''}${rest.length} 个文件正在存到「下载」文件夹`, `${rest.length} ${file ? 'more ' : ''}file${rest.length > 1 ? 's' : ''} being saved to your Downloads folder`)].filter(Boolean).join(T('；', '; ')) + (sv.asMp4 ? AS_MP4() : '');
       } else if (!miss) await XLS.bg('x.done', { marks: [id] });
       showNote(art, [done, miss].filter(Boolean).join(T('；', '; ')), !miss);
     } catch (e) {
@@ -1035,7 +1071,7 @@
       got?.catch(() => {});
       const q = await XLS.bg('x.media', { post, id: cur.id, quick: true });
       if (!q) throw new Error(GONE());
-      const ext = cur.video ? '.mp4' : (q.files[0]?.name.match(/\.\w+$/) || ['.jpg'])[0];
+      const ext = cur.video ? vidExt(cur.src) : (q.files[0]?.name.match(/\.\w+$/) || ['.jpg'])[0];
       const name = q.base + (cur.n > 1 ? '_' + cur.n : '') + ext;
       if (settings.xDlAsk !== false) {
         try { file = await window.showSaveFilePicker({ id: 'xls-x-media', startIn: 'downloads', suggestedName: name }); }
@@ -1051,12 +1087,15 @@
       }
       if (!f) { await file?.remove?.().catch(() => {}); throw new Error(T('这个视频没取到地址（私密账号、受限的帖子取不到，也可能是 FxTwitter 暂时没回应）', 'couldn’t get the address of this video (private or restricted posts don’t work, or FxTwitter isn’t responding right now)')); }
       if (file) {
-        await writeTo(file, f.url);
+        if (f.gif) say(T('正在转成 GIF…', 'Converting to GIF…'));
+        const t = await saveTo(file, f);
         await XLS.bg('x.done', { marks });
-        say(T(`已存好「${file.name}」`, `Saved “${file.name}”`), 3000);
+        say(t, 3000);
       } else {
-        if (!(await XLS.bg('x.save', { files: [{ url: f.url, name }], marks }))) throw new Error(GONE());
-        say(T('正在存到「下载」文件夹', 'Saving to your Downloads folder'), 3000);
+        if (f.gif) say(T('正在转成 GIF…', 'Converting to GIF…'));
+        const sv = await XLS.bg('x.save', { files: [{ url: f.url, name, gif: f.gif }], marks });
+        if (!sv) throw new Error(GONE());
+        say(T('正在存到「下载」文件夹', 'Saving to your Downloads folder') + (sv.asMp4 ? AS_MP4() : ''), sv.asMp4 ? 8000 : 3000);
       }
     } catch (e) { say(T('下载：', 'Download: ') + (e.message || e), 8000); } finally { btn.classList.remove('busy'); }
   }

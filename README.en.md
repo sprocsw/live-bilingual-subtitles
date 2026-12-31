@@ -22,7 +22,7 @@ It’s a helper: it makes videos and posts on X easier to understand.
 | X posts | Click the question bubble | The context, key points and stance. Then keep asking follow-ups |
 | X posts | Hold the question bubble | A text box. Ask your own question and get just that answer |
 | X posts | Copy icon | The full text, links and quoted post |
-| X posts | ↓ | The best-quality video or full-size images |
+| X posts | ↓ | The best-quality video or full-size images. GIFs are saved as real GIFs |
 | X reply and post box | **Fix** | Your rough or dictated draft, cleaned up in the same language. Past 280, click Short to trim it |
 | X reply and post box | **EN** | Your draft rewritten in natural English (other languages available) |
 | X article editor | **Import** | Your .md or .html article in the draft, with its title, formatting and images in place |

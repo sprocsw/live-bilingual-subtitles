@@ -14,7 +14,10 @@ export function bestVideo(m) {
 }
 // 一张图、一个视频自己的编号：视频和它的封面地址里是同一个（xposts.js 的 mediaKey 是同一条规则）
 export const mediaKey = (u) => (String(u || '').match(/\/(?:media|amplify_video|ext_tw_video|tweet_video)(?:_thumb)?\/([\w-]+)/) || [])[1] || '';
+// 动图：发上去的是 GIF，X 只留了 MP4；下载时转回 GIF（offscreen/gif-worker.js）
+export const isGif = (u) => /^https:\/\/video\.twimg\.com\/tweet_video\//.test(String(u || ''));
 const extOf = (u, video) => {
+  if (isGif(u)) return 'gif';
   try {
     const x = new URL(u), e = (x.searchParams.get('format') || (x.pathname.match(/\.(\w{2,5})$/) || [])[1] || '').toLowerCase();
     if (e) return e === 'jpeg' ? 'jpg' : e;
@@ -37,7 +40,7 @@ export function mediaPlan({ post = {}, full = null, id = '' }) {
   const all = [...own.got, ...quo.got.map((m) => ({ ...m, quote: true }))].filter((m, i, a) => a.findIndex((x) => x.url === m.url) === i);
   const base = [clean(post.author || full?.author?.name, 20), clean(post.text || full?.text, 40) || clean(id, 20)].filter(Boolean).join('_') || T('X帖子', 'X-post');
   return {
-    files: all.map((m, i) => ({ url: m.url, video: m.video, key: mediaKey(m.url), name: T(`${base}${all.length > 1 ? '_' + (i + 1) : ''}${m.quote ? '_引用' : ''}.${extOf(m.url, m.video)}`, `${base}${all.length > 1 ? '_' + (i + 1) : ''}${m.quote ? '_quote' : ''}.${extOf(m.url, m.video)}`) })),
+    files: all.map((m, i) => ({ url: m.url, video: m.video, ...(isGif(m.url) ? { gif: true } : {}), key: mediaKey(m.url), name: T(`${base}${all.length > 1 ? '_' + (i + 1) : ''}${m.quote ? '_引用' : ''}.${extOf(m.url, m.video)}`, `${base}${all.length > 1 ? '_' + (i + 1) : ''}${m.quote ? '_quote' : ''}.${extOf(m.url, m.video)}`) })),
     missed: own.missed + quo.missed,
     base,
   };
