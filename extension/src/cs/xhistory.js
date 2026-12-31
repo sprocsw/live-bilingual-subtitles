@@ -10,6 +10,7 @@
   const plain = (s) => String(s || '').replace(/\[([^\]\n]+)\]\(https?:[^\s)]+\)/g, '$1').replace(/^\s*(#{1,6}|[-*•])\s+/gm, '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
   const icon = (d, n = 17) => `<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const BIN = icon('<path d="M4 6h16M9 6V4h6v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/>'), FIND = icon('<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>', 16);
+  const COPY = icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>'), DONE = icon('<path d="M5 13l4 4L19 7"/>');
   const TINT = ['#7856ff', '#00a884', '#f91880', '#ff7a00', '#1d9bf0', '#c2410c'];
 
   // 选了「提问」时：X 自己那两个标签变灰、去掉底线；X 的列表藏起来但不拆——
@@ -25,14 +26,16 @@
   * { box-sizing: border-box; } [hidden] { display: none !important; }
   button { all: unset; cursor: pointer; } button:focus-visible, input:focus-visible, .card:focus-visible, a:focus-visible { outline: 2px solid rgb(29,155,240); outline-offset: -2px; }
   .find { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
-  .find label { flex: 1; position: relative; } .find svg { position: absolute; left: 14px; top: 11px; color: var(--sub); }
+  .find label { flex: 1; min-width: 0; position: relative; } .find label svg { position: absolute; left: 14px; top: 11px; color: var(--sub); }
   input { all: unset; box-sizing: border-box; width: 100%; height: 38px; padding: 0 16px 0 40px; border-radius: 99px; background: var(--field); color: var(--fg); font: inherit; } input::placeholder { color: var(--sub); }
   .n { color: var(--sub); font-size: 13px; white-space: nowrap; }
+  .all { flex: none; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line); font-size: 14px; font-weight: 600; white-space: nowrap; } .all:hover { background: var(--hover); } .all.ok { color: rgb(0,186,124); } .all.busy { opacity: .5; cursor: default; }
   .card { display: flex; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); cursor: pointer; } .card:hover { background: var(--hover); }
   .av { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; color: #fff; font-weight: 700; font-size: 17px; } .av img { width: 100%; height: 100%; object-fit: cover; }
   .m { flex: 1; min-width: 0; } .h { display: flex; align-items: center; gap: 4px; color: var(--sub); white-space: nowrap; }
   .h b, .h i { font-style: normal; overflow: hidden; text-overflow: ellipsis; min-width: 0; } .h b { color: var(--fg); } .h a { color: inherit; text-decoration: none; } .h a:hover { text-decoration: underline; }
-  .del { margin: -5px -8px -5px auto; flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--sub); opacity: 0; } .card:hover .del, .del:focus-visible { opacity: 1; } .del:hover { color: rgb(244,33,46); background: rgba(244,33,46,.12); }
+  .cp { margin-left: auto !important; } .cp + .del { margin-left: 0; }
+  .del, .cp { margin: -5px -8px -5px auto; flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--sub); opacity: 0; } .card:hover :is(.del, .cp), :is(.del, .cp):focus-visible, .cp.ok { opacity: 1; } .cp { margin-right: 0; } .cp:hover { color: rgb(29,155,240); background: rgba(29,155,240,.12); } .cp.ok { color: rgb(0,186,124); } .del:hover { color: rgb(244,33,46); background: rgba(244,33,46,.12); }
   .p { display: flex; gap: 12px; margin-top: 2px; align-items: flex-start; } .p p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; } .p .none { color: var(--sub); }
   .pic { flex: none; position: relative; width: 64px; height: 64px; margin-top: 2px; border-radius: 12px; border: 1px solid var(--line); overflow: hidden; } .pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .pic.v::after { content: ''; position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; margin: -12px; border-radius: 50%; background: rgba(0,0,0,.65) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 7l8 5-8 5z' fill='white'/%3E%3C/svg%3E"); }
@@ -43,10 +46,10 @@
   .more { color: rgb(29,155,240); font-size: 13px; margin-top: 6px; } .more:hover { text-decoration: underline; }
   mark { background: rgba(29,155,240,.3); color: inherit; border-radius: 3px; }
   .empty { padding: 60px 24px; text-align: center; color: var(--sub); }
-  .undo { position: fixed; z-index: 5; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; gap: 20px; padding: 10px 16px; border-radius: 6px; background: rgb(29,155,240); color: #fff; } .undo button { font-weight: 700; }
-  @media (hover: none) { .del { opacity: 1; } }`;
+  .undo { position: fixed; z-index: 5; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; gap: 20px; padding: 10px 16px; border-radius: 6px; background: rgb(29,155,240); color: #fff; } .undo button { font-weight: 700; } .undo:not([hidden]) ~ .undo { bottom: 80px; }
+  @media (hover: none) { .del, .cp { opacity: 1; } }`;
 
-  XLS.xHistory = ({ GEN, testPage, md, srcHtml, ago, gone, back }) => {
+  XLS.xHistory = ({ GEN, testPage, md, srcHtml, ago, toClip, gone, back }) => {
     let open = false, tab = null, panel = null, outer = null, data = null, shown = PAGE, find = '', undo = null, dead = false, popped = 0;
     const opened = new Set(); // 展开着的
     // X 换页面时沿用外面那层，只换里面的：标签栏一没就马上收起来，别挡着新页面
@@ -116,8 +119,9 @@
       panel = document.createElement('xls-xasked');
       panel.dataset.gen = GEN;
       const sr = panel.attachShadow({ mode: 'open' });
-      sr.innerHTML = `<style>${CSS}</style><div class="find"><label>${FIND}<input type="text" aria-label="${T('搜帖子和问答', 'Search posts and answers')}" placeholder="${T('搜帖子和问答', 'Search posts and answers')}"></label><span class="n" role="status"></span></div><div class="list"></div><div class="end"></div>
-        <div class="undo" role="status" hidden><span>${T('已删除', 'Deleted')}</span><button type="button">${T('撤销', 'Undo')}</button></div>`;
+      sr.innerHTML = `<style>${CSS}</style><div class="find"><label>${FIND}<input type="text" aria-label="${T('搜帖子和问答', 'Search posts and answers')}" placeholder="${T('搜帖子和问答', 'Search posts and answers')}"></label><span class="n" role="status"></span><button type="button" class="all" hidden></button></div><div class="list"></div><div class="end"></div>
+        <div class="undo" role="status" hidden><span>${T('已删除', 'Deleted')}</span><button type="button">${T('撤销', 'Undo')}</button></div><div class="undo said" role="status" hidden></div>`;
+      sr.querySelector('.all').addEventListener('click', (e) => copy(hits(), e.currentTarget));
       const inp = sr.querySelector('input'); inp.value = find;
       inp.addEventListener('input', () => { find = inp.value; shown = PAGE; draw(); });
       // 打字时别触发 X 的快捷键（j、k、n…）
@@ -163,7 +167,7 @@
       const more = full ? T('收起', 'Show less') : n > 1 ? T(`展开全部 ${n} 次问答`, `Show all ${n} questions`) : T('展开', 'Show more');
       const text = c.tr || c.text;
       return `<article class="card" tabindex="0" data-k="${esc(c.key)}"><div class="av" data-c="${esc(ch)}" data-bg="${tint}" style="background:${c.avatar ? 'var(--field)' : tint}">${c.avatar ? `<img src="${esc(c.avatar)}" alt="">` : esc(ch)}</div>
-        <div class="m"><div class="h"><b>${mark(name)}</b>${c.handle && c.author ? `<i>${mark(c.handle)}</i>` : ''}<span>· <a href="${esc(url(c))}" title="${T('打开这条帖子', 'Open this post')}">${when(c.at)}</a></span><button type="button" class="del" aria-label="${T('删除这条记录', 'Delete this record')}" title="${T('删除这条记录（帖子不受影响）', 'Delete this record (the post isn’t affected)')}">${BIN}</button></div>
+        <div class="m"><div class="h"><b>${mark(name)}</b>${c.handle && c.author ? `<i>${mark(c.handle)}</i>` : ''}<span>· <a href="${esc(url(c))}" title="${T('打开这条帖子', 'Open this post')}">${when(c.at)}</a></span><button type="button" class="cp" aria-label="${T('复制这条的帖子和问答', 'Copy this post and its answers')}" title="${T('复制这条的帖子和问答', 'Copy this post and its answers')}">${COPY}</button><button type="button" class="del" aria-label="${T('删除这条记录', 'Delete this record')}" title="${T('删除这条记录（帖子不受影响）', 'Delete this record (the post isn’t affected)')}">${BIN}</button></div>
         <div class="p"><p${text ? '' : ' class="none"'}>${text ? mark(text) : T('（没有文字）', '(no text)')}</p>${c.pic ? `<div class="pic${c.video ? ' v' : ''}"><img src="${esc(c.pic.replace(/name=\w+/, 'name=small'))}" alt="" loading="lazy"></div>` : ''}</div>
         <div class="qa${full ? ' open' : ''}">${full ? (c.an ? an() : '') + c.turns.map(turn).join('') : last ? turn(last) : an()}<button type="button" class="more" aria-expanded="${full}"${full || n > 1 || (n && c.an) ? '' : ' data-fit'}>${more}</button></div></div></article>`;
     }
@@ -172,6 +176,9 @@
       const sr = panel.shadowRoot, L = hits(), k = word();
       sr.querySelector('.find').hidden = !data.list.length;
       sr.querySelector('.n').textContent = k ? T(`找到 ${L.length} 条`, `${L.length} found`) : T(`${L.length} 条`, `${L.length} post${L.length === 1 ? '' : 's'}`);
+      const all = sr.querySelector('.all'); all.hidden = !L.length;
+      if (!all.classList.contains('ok')) all.innerHTML = COPY + (k ? T(`复制这 ${L.length} 条`, `Copy these ${L.length}`) : T('复制全部', 'Copy all'));
+      all.title = T('把这些帖子的链接、全文、分析和问答一次复制下来，可以直接粘贴给别的 AI', 'Copy the link, full text, explanation, questions and answers of these posts, ready to paste into any AI');
       sr.querySelector('.list').innerHTML = L.slice(0, shown).map(html).join('') || `<div class="empty">${k ? T('没找到，换个词试试', 'Nothing found. Try another word') : data.on ? T('还没有问过帖子。在帖子下面点「问」，就会记在这里', 'Nothing yet. Click “Ask” under a post and it will show up here') : T('现在没有保存记录（设置里选了「不保存」，或者这是无痕窗口）', 'Records aren’t being saved (turned off in settings, or this is an incognito window)')}</div>`;
       trim();
     }
@@ -189,6 +196,7 @@
         if (top < 0) now.scrollIntoView({ block: 'center' }); // 很长的收起来以后，别让它跑到上面看不见
         return;
       }
+      if (el.closest('.cp')) { copy([c], el.closest('.cp')); return; }
       if (el.closest('.del')) { drop(c); return; }
       if (el.closest('.qa.open')) return; // 展开着的：可以选字、点来源
       go(c, e);
@@ -206,6 +214,23 @@
       setTimeout(() => { if (location.href === to && tabsEl()) location.reload(); }, 2500);
     }
 
+    // 复制：全部、搜到的、或某一条。内容由后台按存着的整条记录整理（x-copy.js 的 askedText）
+    async function copy(list, btn) {
+      if (btn.classList.contains('busy') || !list.length) return;
+      btn.classList.add('busy');
+      try {
+        const r = await toClip(XLS.bg('x.askedCopy', { keys: list.map((c) => c.key) }).then((r) => { if (r && !r.n) throw new Error(T('这些记录已经不在了，刷新页面再试', 'These records are gone. Refresh the page and try again')); return r; }));
+        const len = r.text.length, big = len >= 1e4 ? T(`${(len / 1e4).toFixed(1)} 万`, `${Math.round(len / 1e3)}k`) : String(len);
+        say(T(`已复制 ${r.n} 条，约 ${big}字`.replace(/(\d)字$/, '$1 字'), `Copied ${r.n} post${r.n === 1 ? '' : 's'}, about ${big} characters`));
+        btn.classList.add('ok'); btn.innerHTML = DONE + (btn.classList.contains('all') ? T('已复制', 'Copied') : '');
+        setTimeout(() => { btn.classList.remove('ok'); if (btn.classList.contains('all')) draw(); else btn.innerHTML = COPY; }, 1800);
+      } catch (e) { say(T('复制失败：', 'Copy failed: ') + (e.message || e)); } finally { btn.classList.remove('busy'); }
+    }
+    let sayT = 0;
+    function say(s) {
+      const el = panel?.shadowRoot.querySelector('.said'); if (!el) return;
+      el.textContent = s; el.hidden = false; clearTimeout(sayT); sayT = setTimeout(() => { el.hidden = true; }, 3000);
+    }
     async function drop(c) {
       const rec = await XLS.bg('x.memoDel', { key: c.key }).catch(() => null);
       if (!rec) return void load();
@@ -215,7 +240,7 @@
       data.list = data.list.filter((x) => x.key !== c.key);
       draw(); bar();
     }
-    const bar = () => { panel.shadowRoot.querySelector('.undo').hidden = !undo; };
+    const bar = () => { panel.shadowRoot.querySelector('.undo:not(.said)').hidden = !undo; };
     async function putBack() {
       const u = undo; if (!u) return;
       clearTimeout(u.t); undo = null; bar();

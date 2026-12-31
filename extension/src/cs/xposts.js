@@ -526,6 +526,8 @@
   const SEND = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M6 11l6-6 6 6"/></svg>';
   const HALT = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
   const CHEV = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;transition:transform .15s"><path d="M9 5l7 7-7 7"/></svg>';
+  // 框右上角的「复制」：帖子、分析和下面的问答一起复制，和「历史」页「提问」里那个出来的一样
+  const CPQ = () => `<button type="button" class="xls-cpq" title="${T('复制这条的帖子和问答', 'Copy this post and its answers')}" aria-label="${T('复制这条的帖子和问答', 'Copy this post and its answers')}" style="all:unset;align-items:center;display:none;cursor:pointer;color:rgb(113,118,123);height:20px">${COPY}</button>`;
   // 分析框：最上面是分析，往下是一问一答，最底下是输入框。
   // 放在页面里、不放 Shadow DOM：X 的单键快捷键（J、K、L……）看焦点在不在输入框里，藏进 Shadow DOM 它就认不出来，打字会触发
   function chatBox(art, btn, c) {
@@ -544,7 +546,7 @@
       const el = document.createElement('div');
       el.className = 'xls-sec';
       if (!first) el.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px solid rgba(113,118,123,.25)';
-      el.innerHTML = `<div style="display:flex;align-items:flex-start;gap:10px"><button type="button" class="xls-tog" style="all:unset;box-sizing:border-box;flex:1;min-width:0;display:flex;align-items:${first ? 'center' : 'flex-start'};gap:6px;cursor:pointer;${first ? GREY : 'font-weight:600'}">${CHEV}<span style="min-width:0;overflow-wrap:anywhere"></span></button>${first ? `<button type="button" class="xls-redo" title="${T('重新分析一次（问过的都留着）', 'Explain it again (your questions stay)')}" aria-label="${T('重新分析一次', 'Explain it again')}" style="all:unset;display:none;cursor:pointer;${GREY};font-size:17px;line-height:18px">↻</button><span class="xls-x" title="${T('关掉', 'Close')}" style="cursor:pointer;${GREY}">✕</span>` : ''}</div><div class="xls-body" style="margin-top:6px"></div>`;
+      el.innerHTML = `<div style="display:flex;align-items:flex-start;gap:10px"><button type="button" class="xls-tog" style="all:unset;box-sizing:border-box;flex:1;min-width:0;display:flex;align-items:${first ? 'center' : 'flex-start'};gap:6px;cursor:pointer;${first ? GREY : 'font-weight:600'}">${CHEV}<span style="min-width:0;overflow-wrap:anywhere"></span></button>${first ? `<button type="button" class="xls-redo" title="${T('重新分析一次（问过的都留着）', 'Explain it again (your questions stay)')}" aria-label="${T('重新分析一次', 'Explain it again')}" style="all:unset;display:none;cursor:pointer;${GREY};font-size:17px;line-height:18px">↻</button>${CPQ()}<span class="xls-x" title="${T('关掉', 'Close')}" style="cursor:pointer;${GREY}">✕</span>` : ''}</div><div class="xls-body" style="margin-top:6px"></div>`;
       const tog = el.querySelector('.xls-tog'), label = tog.querySelector('span'), body = el.querySelector('.xls-body');
       const sec = {
         el, rec,
@@ -607,7 +609,20 @@
       const e = c.an?.edit; // 「原」只在框里还是改好的那版时出现：又动过字就收起来，免得点了丢掉新改的
       og.style.display = e && e.to === input.value ? '' : 'none';
       btn.classList.toggle('busy', busy);
+      const cp = $('.xls-cpq'); // 有写完的内容才出现；正在写的时候先收着
+      if (cp) cp.style.display = !busy && (c.an?.text || c.an?.turns.length) ? 'flex' : 'none';
     }
+    async function copyAll(b) {
+      const { text, src, at, ctx, turns } = c.an;
+      try {
+        await toClip(XLS.bg('x.askedCopy', { rec: { key: c.key || '', tr: [...c.tr], who: c.who, an: { text, src, at, ctx, turns: turns.map(pick) } } }));
+        fail('');
+        b.innerHTML = DONE; b.style.color = 'rgb(0,186,124)'; b.title = T('已复制', 'Copied');
+        clearTimeout(b.xlsTimer);
+        b.xlsTimer = setTimeout(() => { b.innerHTML = COPY; b.style.color = 'rgb(113,118,123)'; b.title = b.getAttribute('aria-label'); }, 1800);
+      } catch (e) { fail(T('复制失败：', 'Copy failed: ') + (e.message || e)); }
+    }
+    box.addEventListener('click', (e) => { const b = e.target.closest('.xls-cpq'); if (b && e.isTrusted) copyAll(b); });
     const setText = (v) => { input.value = v; if (c.an) c.an.draft = v; sync(); size(); };
     function openAsk() {
       row.style.display = 'flex';
@@ -736,9 +751,10 @@
       const ui = chatBox(art, btn, c);
       if (c.an.text) { putTop(ui.section(c.an, true), art, btn, c.an); } else {
         const head = document.createElement('div');
-        head.style.cssText = 'display:flex;justify-content:space-between;' + GREY;
-        head.innerHTML = `<span>${T('问这条帖子', 'Ask about this post')}</span><span class="xls-x" title="${T('关掉', 'Close')}" style="cursor:pointer">✕</span>`;
+        head.style.cssText = 'display:flex;align-items:flex-start;gap:10px;' + GREY;
+        head.innerHTML = `<span style="flex:1">${T('问这条帖子', 'Ask about this post')}</span>${CPQ()}<span class="xls-x" title="${T('关掉', 'Close')}" style="cursor:pointer">✕</span>`;
         ui.box.prepend(head);
+        ui.sync();
       }
       oldTurns(ui, c);
       ui.openAsk();
@@ -812,6 +828,14 @@
     ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) => btn.addEventListener(n, off));
   }
   const COPY_TIP = () => T('复制这条帖子（作者、时间、链接、全文、引用、图片和视频地址）', 'Copy this post (author, time, link, full text, quoted post, image and video links)');
+  // 先占住剪贴板再等内容：等完再写，浏览器可能已经不认这次点击了。got 是还没等到的 { text }
+  async function toClip(got) {
+    const blob = got.then((r) => { if (!r) throw new Error(T('插件刚更新过，刷新页面再试', 'The extension was just updated. Refresh the page and try again')); return new Blob([r.text], { type: 'text/plain' }); });
+    blob.catch(() => {});
+    try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]); }
+    catch (e) { await navigator.clipboard.writeText(await (await blob).text()); }
+    return got;
+  }
   async function copyPost(art, btn) {
     if (btn.classList.contains('busy')) return;
     const id = postId(art);
@@ -819,13 +843,7 @@
     const path = a && (a.getAttribute('href').match(/\/[^/]+\/status\/\d+/) || [])[0];
     btn.classList.add('busy');
     try {
-      const got = XLS.bg('x.copy', { post: readPost(art), id, url: path ? 'https://x.com' + path : '' });
-      // 先占住剪贴板再等全文：等完再写，浏览器可能已经不认这次点击了
-      const blob = got.then((r) => { if (!r) throw new Error(T('插件刚更新过，刷新页面再试', 'The extension was just updated. Refresh the page and try again')); return new Blob([r.text], { type: 'text/plain' }); });
-      blob.catch(() => {});
-      try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]); }
-      catch (e) { await navigator.clipboard.writeText(await (await blob).text()); }
-      const r = await got;
+      const r = await toClip(XLS.bg('x.copy', { post: readPost(art), id, url: path ? 'https://x.com' + path : '' }));
       btn.innerHTML = DONE; btn.classList.add('on');
       btn.title = r.full ? T('已复制', 'Copied') : T('已复制页面上显示的内容（没取到全文）', 'Copied what the page shows (couldn’t get the full text)');
       clearTimeout(btn.xlsTimer);
@@ -1110,7 +1128,7 @@
     }
   };
   // 「历史」页的「提问」（xhistory.js）
-  const hist = XLS.xHistory({ GEN, testPage, md, srcHtml, ago,
+  const hist = XLS.xHistory({ GEN, testPage, md, srcHtml, ago, toClip,
     gone: (key) => { asked.delete(key); cache.delete(key); }, back: (key) => { asked.add(key); } });
   loadAsked();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadAsked(); hist.refresh(); } }); // 别的标签页里可能刚问过

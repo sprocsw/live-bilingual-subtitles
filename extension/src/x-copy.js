@@ -1,3 +1,4 @@
+import { card } from './x-memo.js';
 // X 帖子「复制」：把一条帖子整理成纯文本。full 是 FxTwitter 返回的 tweet（取不到就是 null），page 是页面上读到的（xposts.js 的 readPost）
 const T = (zh, en) => (globalThis.T ? globalThis.T(zh, en) : zh); // 界面语言（i18n.js）；单元测试里没有就用中文
 const who = (name, handle) => [name, handle && T(`（${handle}）`, ` (${handle})`)].filter(Boolean).join('') || T('未知作者', 'Unknown author');
@@ -80,4 +81,39 @@ export function copyText({ post, full, url }) {
     if (st) out.push(T('【数据】', '[Stats] ') + st);
   }
   return out.join('\n\n') + '\n';
+}
+
+// ---------- 「历史」页「提问」：把问过的帖子整理成一份纯文本，拿去交给别的 AI ----------
+// 存着的帖子内容是当时发给模型的那份（sw.js 的 xPostText），小标题是中文；英文界面换成英文。只认行首，正文里的字不动
+const EN = [[/^这条帖子的作者：/gm, 'Author of this post: '], [/^作者：/gm, 'Author: '], [/^正文：$/gm, 'Text:'], [/^(  )?附带链接卡片：/gm, '$1Link card: '], [/^  那条帖子附带的链接卡片：/gm, '  Link card in that post: '],
+  [/^这条帖子是下面这条帖子底下的评论（(.*)）：$/gm, 'A comment under this post ($1):'], [/^这条帖子是一条回复，它回复的是（(.*)）：$/gm, 'A reply to ($1):'],
+  [/^引用的帖子（(.*)）：$/gm, 'Quoted post ($1):'], [/^  那条帖子引用的帖子（(.*)）：$/gm, '  Quoted in that post ($1):'], [/^（无文字）$/gm, '(no text)'], [/^（没有文字，内容都在图里）$/gm, '(no text, images only)'], [/^（没取到内容）$/gm, '(content not available)']];
+function askedPost(r, c) {
+  let text = r.an.ctx?.text || c.text || '', time = '';
+  // 只有一条帖子、没有上一楼的：作者和时间放到最上面去，这里不重复
+  const m = text.match(/^作者：[^\n]*?(?:，发于 ([^，\n]*))?\n\n正文：\n/);
+  if (m) { text = text.slice(m[0].length); time = m[1] || ''; }
+  text = text.replace(/^这条帖子（要分析的就是它）的作者：/gm, '这条帖子的作者：');
+  if (T('zh', 'en') === 'en') for (const [a, b] of EN) text = text.replace(a, b);
+  return { text: text.trim(), time };
+}
+const sources = (src) => {
+  const l = (src || []).filter((s) => /^https?:\/\//.test(s.url)).map((s) => `- ${s.title && s.title !== s.url ? s.title + ' ' : ''}${s.url}`);
+  return l.length ? '\n\n' + (src[0].seen ? T('查到的网页：', 'Pages found:') : T('来源：', 'Sources:')) + '\n' + l.join('\n') : '';
+};
+export function askedText(recs, now = Date.now()) {
+  const split = (c) => { const m = !c.handle && String(c.author || '').match(/^(.*?)\s*(@\w+)$/s); return m ? { ...c, author: m[1], handle: m[2] } : c; }; // 作者名和账号连在一起的拆开
+  const list = recs.map((r) => ({ r, c: split(card(r)) })).filter(({ c }) => c.turns.length || c.an);
+  const parts = list.map(({ r, c }, i) => {
+    const p = askedPost(r, c), stopped = new Set((r.an.turns || []).filter((t) => t.stopped).map((t) => t.at));
+    return [
+      [(list.length > 1 ? `${i + 1}. ` : '') + who(c.author, c.handle), c.id && `https://x.com/${c.handle ? c.handle.slice(1) : 'i'}/status/${c.id}`, p.time && T('发帖：', 'Posted: ') + (localTime(p.time) || p.time), T('提问：', 'Asked: ') + localTime(c.at)].filter(Boolean).join('\n'),
+      T('【帖子】\n', '[Post]\n') + (p.text || T('（没有文字）', '(no text)')),
+      c.tr && T('【译文】\n', '[Translation]\n') + c.tr,
+      c.an && T('【帖子分析】\n', '[Post explained]\n') + c.an.text.trim() + sources(c.an.src),
+      ...c.turns.map((t) => T('【问】', '[Question] ') + t.q.trim() + T('\n【答】', '\n[Answer] ') + t.a.trim() + (stopped.has(t.at) ? T('（没写完就停了）', ' (stopped early)') : '') + sources(t.src)),
+    ].filter(Boolean).join('\n\n');
+  });
+  const head = list.length > 1 ? T(`我在 X 上问过 AI 的 ${list.length} 条帖子，每条有链接、帖子内容和问答。${localTime(now)} 整理。`, `${list.length} X posts I asked AI about, each with its link, content, questions and answers. Collected ${localTime(now)}.`) : '';
+  return { n: list.length, text: [head, ...parts].filter(Boolean).join('\n\n==========\n\n') + '\n' };
 }

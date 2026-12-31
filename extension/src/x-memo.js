@@ -82,6 +82,11 @@ export const list = (days) => tx('readonly', async (s) => {
   const all = days > 0 ? await reqP(s.index('asked').getAll(IDBKeyRange.bound([1, cutoff(days)], [1, Infinity]))) : [];
   return all.map(card).filter((c) => c.turns.length || c.an).sort((a, b) => b.at - a.at);
 });
+// 复制用：按给的顺序取整条记录（列表上的正文只有开头一段，这里要全的）
+export const pick = (keys, days) => tx('readonly', async (s) => {
+  const all = days > 0 ? await Promise.all(keys.map((k) => reqP(s.get(k)))) : [];
+  return all.filter((r) => r?.an && r.at >= cutoff(days));
+});
 // 删一条；返回删掉的，撤销时原样放回去（这几秒里又存了新的就合起来）
 export const del = (key) => tx('readwrite', async (s) => { const r = await reqP(s.get(key)); if (r) s.delete(key); return r || null; });
 export const back = (rec) => tx('readwrite', async (s) => {

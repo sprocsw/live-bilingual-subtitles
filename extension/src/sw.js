@@ -1,7 +1,7 @@
 import './i18n.js'; // 设置 globalThis.T、globalThis.XLSI18N（界面语言）
 import './route-core.js'; // 设置 globalThis.XLSRoute
 import { toSentences, secOf } from './la-core.js';
-import { copyText } from './x-copy.js';
+import { copyText, askedText } from './x-copy.js';
 import { mediaPlan, mediaUrlOk } from './x-media.js';
 import { plan, newer, seriesOf, priceTable } from './model-up.js';
 import { canWeb, fillWeb, toResponses, toGemini, collector } from './x-web.js';
@@ -1112,7 +1112,7 @@ async function* sseEvents(res, signal) {
         if (data) yield { event, data };
       }
     }
-  } finally { try { reader.cancel(); } catch (e) {} }
+  } finally { reader.cancel().catch(() => {}); } // 半路停下时它会回一个「已取消」的失败，不接住就会记到扩展程序页的「错误」里
 }
 async function streamFail(res, who) {
   const txt = await res.text().catch(() => '');
@@ -1544,6 +1544,7 @@ const handlers = {
   'x.memoPut': async ({ key, rec }, sender) => { const d = await memoOn(sender); return d ? memo.put(key, rec, d) : null; },
   'x.memoKeys': async (_, sender) => { const d = await memoOn(sender); return d ? memo.askedKeys(d) : []; },
   'x.askedList': async (_, sender) => { const d = await memoOn(sender); return { on: d > 0, list: d ? await memo.list(d) : [] }; },
+  'x.askedCopy': async ({ keys, rec }, sender) => { if (rec) return askedText([rec]); const d = await memoOn(sender); return askedText(d ? await memo.pick(keys, d) : []); },
   'x.memoDel': ({ key }) => memo.del(key),
   'x.memoBack': async ({ rec }, sender) => { if (await memoOn(sender)) await memo.back(rec); },
   'x.memoStat': async () => memo.stat(await memoDays()),
