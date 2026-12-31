@@ -2,7 +2,9 @@
 
 **English** · [中文](README.md)
 
-If a video plays in a browser tab, click **Sub** for dual subtitles. On X there’s more: translate posts, ask about them, clean up drafts and save media. Free and open source.
+If a video plays in a browser tab, click **Sub** for dual subtitles. On X there’s more: translate posts, ask about them, clean up drafts and save media. Free to use, source available, [no commercial use](#licence).
+
+It’s a helper: it makes videos and posts on X easier to understand.
 
 **[Download the latest zip](https://github.com/sprocsw/live-bilingual-subtitles/releases/latest)** · Chrome on Windows, Mac and Linux
 
@@ -23,12 +25,15 @@ If a video plays in a browser tab, click **Sub** for dual subtitles. On X there�
 | X posts | ↓ | The best-quality video or full-size images |
 | X reply and post box | **Fix** | Your rough or dictated draft, cleaned up in the same language. Past 280, click Short to trim it |
 | X reply and post box | **EN** | Your draft rewritten in natural English (other languages available) |
+| X article editor | **Import** | Your .md or .html article in the draft, with its title, formatting and images in place |
 
 When a question needs it, Ask searches the web first and lists its sources. It also suggests your next question in gray; press Tab to use it. You can turn off either one in the settings.
 
 Posts you've asked about or translated are remembered for 90 days after you last open them, so you can come back and keep asking without paying again. Everything you've asked about is listed under "Asked" on X's History page, where you can search, delete, or copy posts with all their answers in one click and hand them to another AI. They're saved only in your browser. In the settings you can change how long, delete them all, or turn saving off.
 
 Translate can use X’s own translation too: pick **X’s own** under Settings → X posts → Which model to use. It’s free, needs no key, and shows the translation under the original. Works on replies too, right in the list; they take a few seconds longer. Posts X doesn’t translate use Chrome’s built-in translation, also free. The models you’ve added keys for aren’t used.
+
+Import needs an X account that can write articles. It takes no key, costs nothing and only fills in the draft. **You still publish it yourself.**
 
 Fix and EN only change the text in the box. **They never post for you.** Subtitles you've already made are kept on your computer, so watching again costs nothing, and you can export them as SRT.
 
@@ -124,6 +129,15 @@ Open an [issue](https://github.com/sprocsw/live-bilingual-subtitles/issues) in E
 
 ## Licence
 
-The code is under the [MIT licence](LICENSE). The Chinese rules for making text sound less like AI are adapted from someone else's work and are **for non-commercial use only**: see [NOTICE.md](NOTICE.md).
+**Free to use, source available, no commercial use.** From 0.16.0 the code is under the [PolyForm Noncommercial License 1.0.0](LICENSE). In short (the licence text is what counts):
+
+- Personal use, study, research and tinkering are fine, no need to ask. So is use by schools, charities and government bodies
+- **No commercial use**: don’t sell it, put it in a paid product or service, or use it to make money for a company. For anything commercial, [ask me first](https://github.com/sprocsw/live-bilingual-subtitles/issues) and get written permission
+- **Credit is required** if you share it, change it or reuse any of the code: include the [LICENSE](LICENSE) or its URL, and keep the two `Required Notice` lines at the top, which name the author Roc and this project
+- Breaking the terms ends your licence, and I reserve the right to take legal action
+
+Version 0.15.0 and earlier were released under MIT, and copies of those versions stay under MIT.
+
+The Chinese rules for making text sound less like AI are adapted from someone else's work and are also **for non-commercial use only**: see [NOTICE.md](NOTICE.md). Import is based on the idea and workflow of [X Article Bridge](https://github.com/mizzlelover/x-article-bridge) by 谁是专家 (MIT).
 
 Not affiliated with X, Google, OpenAI, Anthropic, Alibaba Cloud, DeepSeek or any other company named here. Names and trademarks belong to their owners.

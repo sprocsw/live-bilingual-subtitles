@@ -56,6 +56,7 @@ async function load() {
   xOwnTl = s.xTranslateX === true;
   paintCpa(!!s.keys.cpa || Object.values(xSel).some((x) => x.via === 'cpa'));
   $('#xEditTool').checked = s.xEditTool !== false;
+  $('#xArticle').checked = s.xArticle !== false;
   $('#xEditSkill').checked = s.xEditSkill !== false;
   $('#xEditTo').value = s.xEditTo ?? 'en';
   $('#xEditShort').checked = !!s.xEditShort;
@@ -183,6 +184,7 @@ function collect(prev) {
     xModelAuto: $('#xModelAuto').checked,
     ...xRouteSettings(),
     xEditTool: $('#xEditTool').checked,
+    xArticle: $('#xArticle').checked,
     xEditSkill: $('#xEditSkill').checked,
     xEditTo: $('#xEditTo').value,
     xEditShort: $('#xEditShort').checked,

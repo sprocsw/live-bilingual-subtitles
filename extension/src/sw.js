@@ -190,7 +190,7 @@ async function reinjectX() {
     const target = { tabId: t.id };
     try {
       await chrome.scripting.executeScript({ target, func: () => { globalThis.XLS = globalThis.XLSI18N = undefined; } }); // 用新的命名空间，不沿用旧脚本的
-      await chrome.scripting.executeScript({ target, files: ['src/i18n.js', 'src/route-core.js', 'src/cs/common.js', 'src/cs/xhistory.js', 'src/cs/xposts.js'] });
+      await chrome.scripting.executeScript({ target, files: ['src/i18n.js', 'src/route-core.js', 'src/cs/common.js', 'src/cs/xhistory.js', 'src/cs/xposts.js', 'src/cs/xarticle-parse.js', 'src/cs/xarticle.js'] });
     } catch (e) {}
   }
 }
@@ -1539,6 +1539,26 @@ const memoDays = async () => (await chrome.storage.local.get('settings')).settin
 memoDays().then((d) => (d > 0 ? memo.prune(d) : 0)).catch(() => {});
 const memoOn = async (sender) => { const d = sender?.tab?.incognito ? 0 : await memoDays(); return d > 0 ? d : 0; }; // 无痕窗口里不存也不取
 
+// 导入文章（cs/xarticle.js）：文章里的网络图片由后台取，网页自己取会被别的网站拦。不带登录信息，只收图片
+async function artImage({ url }) {
+  if (!/^https?:\/\//i.test(url)) throw new Error(T('不是图片地址', 'Not an image address'));
+  let r;
+  try { r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(30000) }); } catch { throw new Error(T('连不上', 'Couldn’t connect')); }
+  if (!r.ok) throw new Error(T(`取不到（${r.status}）`, `Couldn’t load it (${r.status})`));
+  let type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (+r.headers.get('content-length') > 30e6) { r.body?.cancel().catch(() => {}); throw new Error(T('图太大', 'Too big')); }
+  const a = new Uint8Array(await r.arrayBuffer());
+  if (a.length > 30e6) throw new Error(T('图太大', 'Too big'));
+  if (!type.startsWith('image/')) { // 有的图床不写类型：看开头几个字节
+    const h = String.fromCharCode(...a.subarray(0, 12));
+    type = h.startsWith('\x89PNG') ? 'image/png' : h.startsWith('\xff\xd8') ? 'image/jpeg' : h.startsWith('GIF8') ? 'image/gif' : /^RIFF.{4}WEBP/s.test(h) ? 'image/webp' : '';
+    if (!type) throw new Error(T('取回来的不是图片', 'That’s not an image'));
+  }
+  let s = '';
+  for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000));
+  return { type, b64: btoa(s) };
+}
+
 const handlers = {
   'x.memoGet': async ({ key }, sender) => { const d = await memoOn(sender); return d ? memo.get(key, d) : null; },
   'x.memoPut': async ({ key, rec }, sender) => { const d = await memoOn(sender); return d ? memo.put(key, rec, d) : null; },
@@ -1560,6 +1580,7 @@ const handlers = {
   'x.copy': (msg) => xCopy(msg),
   'x.media': (msg) => xMedia(msg),
   'x.save': (msg) => xSave(msg),
+  'x.artImage': (msg) => artImage(msg),
   'x.done': (msg) => dlTurn(() => markDone(msg.marks)),
   'cache.get': ({ key }) => getTrack(key),
   'cache.putCue': ({ key, info, kind, cue }) => upsert(key, info, (rec) => {
