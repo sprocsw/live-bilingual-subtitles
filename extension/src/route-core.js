@@ -34,16 +34,19 @@
       { id: 'gemini-credit', name: T('Gemini 付费 Key', 'Gemini paid key'), short: 'Gemini', cred: 'gemini-tl', price: T('按量付费；账号里有赠金就先扣赠金', 'Pay as you go; any credits on the account are used first') },
       { id: 'qwen', name: T('千问（qwen3.8-flash）', 'Qwen (qwen3.8-flash)'), short: T('千问', 'Qwen'), cred: 'qwen', price: T('很便宜', 'Very cheap') },
       { id: 'compat', name: T('其他模型（DeepSeek、Kimi 等）', 'Other models (DeepSeek, Kimi, etc.)'), short: T('其他模型', 'Other model'), cred: 'compat', price: T('看那家的价钱', 'Depends on the provider') },
+      { id: 'local', name: T('Chrome 自带翻译', 'Chrome’s built-in translation'), short: T('本机', 'Local'), cred: 'local', price: T('免费，在这台电脑上算；要 Chrome 138 以上', 'Free, runs on this computer; needs Chrome 138 or later') },
     ],
     replay: [
       { id: 'gemini-free', name: T('Gemini Transcribe 1（免费层）', 'Gemini Transcribe 1 (free tier)'), short: T('Gemini免费', 'Gemini free'), cred: 'gemini-free', price: T('免费（数据会被 Google 用于改进产品）', 'Free (Google may use the data to improve its products)') },
       { id: 'gemini-paid', name: T('Gemini Transcribe 1（付费 Key）', 'Gemini Transcribe 1 (paid key)'), short: 'Gemini', cred: 'gemini-paid', price: T('约 $0.003/分钟', 'About $0.003/min') },
+      { id: 'local', name: 'TinyASR', short: T('本机', 'Local'), cred: 'local', price: T('免费，在这台电脑上算；第一次用某种语言要下约 35 MB', 'Free, runs on this computer; about 35 MB to download the first time you use a language') },
     ],
     live: [
       { id: 'gemini-free', provider: 'gemini-asr', name: T('Gemini Transcribe Live 1（免费层）', 'Gemini Transcribe Live 1 (free tier)'), short: T('Gemini免费', 'Gemini free'), cred: 'gemini-free', price: T('免费（数据会被 Google 用于改进产品）', 'Free (Google may use the data to improve its products)') },
       { id: 'qwen', provider: 'qwen-asr', name: T('千问 qwen3-asr-flash-realtime', 'Qwen qwen3-asr-flash-realtime'), short: T('千问', 'Qwen'), cred: 'qwen', price: T('约 ¥0.02/分钟', 'About ¥0.02/min') },
       { id: 'gemini-paid', provider: 'gemini-asr', name: T('Gemini Transcribe Live 1（付费 Key）', 'Gemini Transcribe Live 1 (paid key)'), short: 'Gemini', cred: 'gemini-paid', price: T('约 $0.0064/分钟', 'About $0.0064/min') },
       { id: 'openai', provider: 'openai-asr', name: 'OpenAI gpt-live-transcribe', short: 'OpenAI', cred: 'openai', price: T('$0.017/分钟', '$0.017/min') },
+      { id: 'local', provider: 'local-asr', name: 'TinyASR', short: T('本机', 'Local'), cred: 'local', price: T('免费，在这台电脑上算；第一次用某种语言要下约 35 MB', 'Free, runs on this computer; about 35 MB to download the first time you use a language') },
     ],
     voice: [
       { id: 'gemini-free', provider: 'gemini', name: T('Gemini 4 Live Translate（免费层）', 'Gemini 4 Live Translate (free tier)'), short: T('Gemini免费', 'Gemini free'), cred: 'gemini-free', price: T('免费（数据会被 Google 用于改进产品）', 'Free (Google may use the data to improve its products)') },
@@ -64,8 +67,16 @@
       case 'gemini-paid': return (free ? k.geminiPaid : k.gemini) || '';
       case 'gemini-tl': return s?.tlGeminiKey || (free ? k.geminiPaid : k.gemini) || '';
       case 'compat': { const c = s?.tlCompat || {}; return c.base && c.key && c.model ? c.key : ''; }
+      case 'local': return s?.localFree !== false ? 'local' : ''; // 本机免费：没有 Key，开着就算有
       default: return k[cred] || '';
     }
+  };
+  // 「关闭所有 Key」开着时真正拿去用的设置：Key 全当没填，每一档都交给本机免费的。存着的 Key 和选择不动，关掉开关就恢复。
+  // 只给要用 Key 的地方用；要改了再存回去的地方（设置页、小窗、后台升级）必须读原来的，不然会把 Key 存没了
+  R.live = (s) => {
+    if (!s?.keysOff) return s;
+    const tiers = Object.fromEntries(Object.keys(R.TIERS).map((t) => [t, { mode: 'auto', pick: '', off: R.tierCfg(s, t).off.filter((x) => x !== 'local') }]));
+    return { ...s, keys: Object.fromEntries(Object.keys(s.keys || {}).map((k) => [k, ''])), tlGeminiKey: '', tlCompat: { ...(s.tlCompat || {}), key: '' }, localFree: true, liveUse: 'listen', tlChannel: 'auto', tiers };
   };
   // Key 的指纹：只用来判断"Key 换过没有"，存下来也看不出 Key 本身
   R.sig = (key) => {
@@ -163,6 +174,34 @@
 
   // 直播字幕用哪一档：开了「同」用同传；只看字幕时按设置（默认听写 + 翻文字，更便宜）
   R.liveTier = (s, dub) => (dub || s?.liveUse === 'voice' ? 'voice' : 'live');
+
+  // ---- 「本机免费」：TinyASR 听写 + Chrome 自带翻译（offscreen/local.js），不要 Key，排在每一档最后 ----
+  // 译成哪种语言：界面上的名字 → Chrome 翻译认的代码
+  R.LANG_CODE = { 简体中文: 'zh', 繁體中文: 'zh-Hant', English: 'en', 日本語: 'ja', 한국어: 'ko', Español: 'es', Français: 'fr', Deutsch: 'de', Русский: 'ru' };
+  // 听出来的、字幕标的语言代码 → Chrome 翻译认的代码（zh-Hans → zh，en-US → en）
+  R.trCode = (c) => { const x = String(c || '').replace('_', '-'); return /^zh-(hant|tw|hk|mo)\b/i.test(x) ? 'zh-Hant' : /^yue\b/i.test(x) ? 'zh-Hant' : x.split('-')[0].toLowerCase(); };
+  R.langName = (c) => { try { return new Intl.DisplayNames([T('zh-CN', 'en')], { type: 'language' }).of(R.trCode(c)) || c; } catch (e) { return c; } };
+  R.localErr = (msg) => {
+    const [code, arg] = String(msg || '').split(':');
+    switch (code) {
+      case 'DL': return T('听写用的语言包没下载下来，网络不通', 'Couldn’t download the speech pack (network problem)');
+      case 'BADPACK': return T('听写用的语言包打不开', 'The speech pack can’t be opened');
+      case 'NOWASM': return T('这个浏览器跑不了本机听写', 'This browser can’t run speech recognition locally');
+      case 'CRASH': return T('本机听写出错了', 'Local speech recognition crashed');
+      case 'NOTL': return T('这个浏览器没有自带翻译，要 Chrome 138 以上', 'This browser has no built-in translation (needs Chrome 138 or later)');
+      case 'TLLANG': return T(`Chrome 自带翻译翻不了${R.langName(arg)}`, `Chrome’s built-in translation doesn’t support ${R.langName(arg)}`);
+      case 'TLCLICK': return T('Chrome 的翻译语言包还没下：到设置页「不填 Key 也能用」里点「下载」', 'Chrome’s translation pack isn’t downloaded yet: open settings and click Download under “Works without a key”');
+      case 'TLDL': return T('Chrome 的翻译语言包没下载下来，网络不通', 'Couldn’t download Chrome’s translation pack (network problem)');
+      default: return msg;
+    }
+  };
+  // 正在下语言包时说的话。st 是 offscreen/local.js 的 status()
+  R.localSay = (st) => {
+    if (!st) return '';
+    const p = Math.round((st.p || 0) * 100) + '%', n = st.lang ? R.langName(st.lang) : '';
+    return st.kind === 'tl' ? T(`第一次用，正在下 Chrome 的${n}翻译包 ${p}`, `First use: downloading Chrome’s ${n} translation pack ${p}`)
+      : T(`第一次用，正在下${n}听写包 ${p}（${st.mb} MB）`, `First use: downloading the ${n ? n + ' ' : ''}speech pack ${p} (${st.mb} MB)`);
+  };
 
   // ---- 「其他模型」：OpenAI 兼容接口，设置页选一家就自动填好地址 ----
   // 地址 2026-12-23 逐个试过（不带 Key 访问 /models，都有应答）。model = 选了就先填上的模型名；空的等填完 Key 从列表里选

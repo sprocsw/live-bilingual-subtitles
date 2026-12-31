@@ -34,7 +34,7 @@
   @keyframes blink { 50% { opacity: .35; } }`;
 
   let settings = null;
-  const load = async () => { settings = await XLS.loadSettings(); };
+  const load = async () => { settings = await XLS.useSettings(); };
   load();
   try { chrome.storage.onChanged.addListener((c) => { if (c.settings) load().then(loadAsked); if (c.xMemoCleared) forget(); }); } catch (e) {}
 
@@ -225,7 +225,9 @@
   const xRow = (el) => (xSwitch(el.previousElementSibling) ? el.previousElementSibling : null);
   const isOrig = (el) => { const l = el.getAttribute('lang'); return !!l && !XLS.isTargetLang(l, '', settings.targetLang); };
   // X 翻成的是它界面的语言：和我们的目标语言不一样就不用它的
-  const xOwn = () => settings?.xTranslateX === true && XLS.isTargetLang(document.documentElement.lang, '', settings.targetLang);
+  // 一家 Key 都没填：不去碰那些模型，也走 X 自带的 + Chrome 自带的
+  const xFree = () => settings?.localFree !== false && !XLSRoute.xOrder(settings, 'xTranslate').length;
+  const xOwn = () => (settings?.xTranslateX === true || xFree()) && XLS.isTargetLang(document.documentElement.lang, '', settings.targetLang);
   async function flip(box, toOrig) {
     const now = () => { const row = [...box.children].find(xSwitch), el = row?.nextElementSibling; return row && el && !el.matches('.xls-tr') ? { row, el } : null; };
     const cur = now();
@@ -342,7 +344,7 @@
     return res;
   }
   function askChrome(art, btn, left, none) {
-    const box = showBox(art, `<span style="color:rgb(113,118,123)">${none ? T('X 没有翻这条。可以', 'X has no translation for this post. ') : T('X 的译文没取到。可以', 'Couldn’t get X’s translation. ')}</span><span class="xls-dl" style="cursor:pointer;color:rgb(29,155,240)">${T('用 Chrome 自带的翻译', 'Use Chrome’s built-in translation')}</span><span class="xls-dlt" style="color:rgb(113,118,123)">${T('，免费，第一次要下载语言包', ' (free, downloads a language pack the first time)')}</span> <span class="xls-x" style="cursor:pointer;float:right;color:rgb(113,118,123)">✕</span>`, 'xls-note');
+    const box = showBox(art, `<span style="color:rgb(113,118,123)">${none === 'free' ? (settings.keysOff ? T('Key 都关着。可以', 'All keys are off. ') : T('还没填 Key。可以', 'No API key yet. ')) : none ? T('X 没有翻这条。可以', 'X has no translation for this post. ') : T('X 的译文没取到。可以', 'Couldn’t get X’s translation. ')}</span><span class="xls-dl" style="cursor:pointer;color:rgb(29,155,240)">${T('用 Chrome 自带的翻译', 'Use Chrome’s built-in translation')}</span><span class="xls-dlt" style="color:rgb(113,118,123)">${T('，免费，第一次要下载语言包', ' (free, downloads a language pack the first time)')}</span> <span class="xls-x" style="cursor:pointer;float:right;color:rgb(113,118,123)">✕</span>`, 'xls-note');
     box.querySelector('.xls-dl').addEventListener('click', async (e) => {
       if (!e.isTrusted || btn.classList.contains('busy')) return;
       btn.classList.add('busy');
@@ -415,6 +417,16 @@
         const rest = art.isConnected ? left() : [], c = rest.length ? await chromeTr(art, btn, rest) : 'no';
         if (c === 'ok') got = true;
         if (!got && art.isConnected) { if (c === 'download') askChrome(art, btn, left, !!r); else noX(art, !had && !!r); }
+      } finally { btn.classList.remove('busy'); }
+      return;
+    }
+    if (xFree()) { // X 的界面不是目标语言，用不了它的翻译：直接用 Chrome 自带的
+      const left = () => textEls(art).filter((el) => needTl(el) && el.dataset.xlsTr !== 'on');
+      if (!left().length) return;
+      btn.classList.add('busy');
+      try {
+        const c = await chromeTr(art, btn, left());
+        if (c === 'download') askChrome(art, btn, left, 'free'); else if (c !== 'ok') showNote(art, settings.keysOff ? T('Chrome 自带的翻译翻不了这条。Key 都关着，打开才能翻', 'Chrome’s built-in translation can’t handle this post, and all keys are off') : T('Chrome 自带的翻译翻不了这条。到设置页填一家 Key 就能翻', 'Chrome’s built-in translation can’t handle this post. Add an API key in settings to translate it'), true);
       } finally { btn.classList.remove('busy'); }
       return;
     }

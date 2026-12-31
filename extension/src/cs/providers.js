@@ -291,7 +291,7 @@
     async _translate(id, text, startMs, endMs) {
       this.tlPending++;
       try {
-        const r = await XLS.bg('live.tl', { text, langName: this.langName, context: this.tlCtx.slice(-3) });
+        const r = await XLS.bgLocal('live.tl', { text, langName: this.langName, context: this.tlCtx.slice(-3), src: this.srcLang || '' }, (say) => this.emit('note', { say }));
         const tr = String(r?.text || '').trim();
         if (!tr) return;
         this.tlFails = 0;
@@ -513,6 +513,79 @@
     }
   }
 
+  // ---------------- 本机免费：TinyASR ----------------
+  // 不连外面的服务，直接连到插件自己的离屏页面（offscreen/local.js），听写进程在那边跑
+  // 它按词定稿（commit），后面还没定的放在 partial 里；一句话凑齐了（句号，或停下来不说了）就定下来去翻
+  const ABBR = /\b(Mr|Mrs|Ms|Dr|Prof|St|vs|No)\.$/;
+  class LocalAsrProvider extends AsrProvider {
+    constructor(s) { super(s, 'local-asr'); this.maxSessionSec = 60 * 60; this.n = 0; this.text = ''; this.marks = []; this.part = ''; this.at = 0; }
+    needsAuthHeader() { return false; }
+    async connect() {
+      await XLS.bg('local.ensure');
+      return new Promise((resolve) => {
+        const port = chrome.runtime.connect({ name: 'xls-local-asr' });
+        this._resolveReady = resolve;
+        this.ws = { readyState: 1, close: () => { this.ws.readyState = 3; port.disconnect(); this.emit('closed'); } }; // 和别家的连接长得一样，收尾的代码不用分两种
+        this.port = port;
+        port.onMessage.addListener((m) => this.onMessage(m));
+        port.onDisconnect.addListener(() => { this.ws.readyState = 3; if (!this.closing) this.emit('dropped', T('本机听写停了', 'Local speech recognition stopped')); });
+        port.postMessage({ type: 'hant', on: this.settings.targetLang === 'zh-Hant' });
+      });
+    }
+    onMessage(m) {
+      if (m.type === 'ready') return this.markReady();
+      if (m.type === 'say') { const say = globalThis.XLSRoute.localSay(m.st); if (say) this.emit('note', { say }); return; }
+      if (m.type === 'fail') return this.reportError(globalThis.XLSRoute.localErr(m.err));
+      if (m.type === 'ended') { this._finished = true; return; }
+      if (m.type !== 'live') return;
+      if (m.lang) this.srcLang = m.lang;
+      if (m.words) {
+        for (const w of m.words) {
+          if (this.text && !w.join) this.text += ' ';
+          this.marks.push([this.text.length, w.s * 1000, w.e * 1000]);
+          this.text += w.t;
+        }
+        this.at = Date.now();
+        this._cut();
+      }
+      if (m.partial !== undefined) this.part = (this.text && !m.join ? ' ' : '') + m.partial;
+      if (m.eou > 0.5) this._cut(true);
+      this._show();
+    }
+    _show() { const t = (this.text + this.part).trim(); if (t) this.interim('l' + this.n, t, this.marks[0]?.[1] ?? Math.max(0, (this.sentMs || 0) - 1000)); }
+    // 把凑齐的句子一句句定下来；all：剩下的半句也定
+    _cut(all) {
+      for (;;) {
+        const { done, rest } = splitSents(this.text);
+        let end = -1;
+        if (done.length && !(ABBR.test(done[0]) && done.length === 1 && !rest)) end = this.text.indexOf(done[0]) + done[0].length;
+        else if (all && this.text.trim()) end = this.text.length;
+        else {
+          // 一口气说了十秒还没句号：在最后一个逗号处先断
+          const long = this.marks.length && this.marks[this.marks.length - 1][2] - this.marks[0][1] > 10000, i = long ? Math.max(...[...',;，、；'].map((c) => this.text.lastIndexOf(c))) : -1;
+          if (i > 0) end = i + 1;
+        }
+        if (end < 0) return;
+        const t = this.text.slice(0, end).trim(), mine = this.marks.filter((x) => x[0] < end), rem = this.text.slice(end), pad = rem.length - rem.trimStart().length;
+        this.text = rem.trimStart();
+        this.marks = this.marks.filter((x) => x[0] >= end).map(([i, s, e]) => [i - end - pad, s, e]);
+        if (t && mine.length) this.final('l' + this.n++, t, mine[0][1], mine[mine.length - 1][2]);
+      }
+    }
+    tick() {
+      super.tick();
+      // 两秒半没有新的字：说话人停了，剩下的半句也定下来
+      if (this.text && !this.part.trim() && Date.now() - this.at > 2500) this._cut(true);
+    }
+    sendAudioNow(b64) { try { this.port.postMessage({ a: b64 }); } catch (e) {} }
+    async drain() {
+      try { this.port.postMessage({ type: 'end' }); } catch (e) { return; }
+      await this._waitFor(() => this._finished, 5000);
+      this._cut(true);
+      await this._drainTl();
+    }
+  }
+
   XLS.createProvider = (settings) => {
     switch (settings.provider) {
       case 'openai': return new OpenAIProvider(settings);
@@ -520,6 +593,7 @@
       case 'gemini-asr': return new GeminiAsrProvider(settings);
       case 'qwen-asr': return new QwenAsrProvider(settings);
       case 'openai-asr': return new OpenAIAsrProvider(settings);
+      case 'local-asr': return new LocalAsrProvider(settings);
       default: return new GeminiProvider(settings);
     }
   };

@@ -43,3 +43,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## TinyASR
+
+- 作者：dkaraush（GitHub）
+- 地址：https://github.com/dkaraush/tinyasr （提交 `c2e03f2`），语言包在 https://huggingface.co/TelegramMessenger/TinyASR
+- 许可：Apache License 2.0，全文见 `extension/vendor/tinyasr/LICENSE`
+- 用在哪：「本机免费」的听写。`extension/vendor/tinyasr/` 里的两个 `.wasm` 是原样拷来的，没有改动；语言包由用户的浏览器按需下载，不随插件分发
+- 语言包里判断有没有人说话的部分是 [Silero VAD](https://github.com/snakers4/silero-vad)（MIT）。原作者没有为本插件背书

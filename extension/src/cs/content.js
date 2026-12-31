@@ -121,7 +121,7 @@
   // 视频自带目标语言的字幕（YouTube 的字幕轨、网页里的字幕轨）：返回给用户看的提示，没有就返回 null。
   // 只有原文或别的语言的字幕：不拦，直接翻译
   async function ownCaptions(video, info) {
-    const { targetLang } = await XLS.loadSettings();
+    const { targetLang } = await XLS.useSettings();
     const langName = (XLS.LANGS.find((l) => l.id === targetLang) || XLS.LANGS[0]).name;
     if (IS_YT && info && info.key.startsWith('yt:')) {
       const r = await XLS.bg('page.captions').catch(() => null);
@@ -202,7 +202,7 @@
       try {
         hint = await ownCaptions(video, info);
         if (hint && info.persist !== false) {
-          const s = await XLS.loadSettings();
+          const s = await XLS.useSettings();
           const rec = await XLS.bg('cache.get', { key: `${info.key}|${s.targetLang}` }).catch(() => null);
           if (rec && rec.covered && rec.covered.length) hint = null;
         }
@@ -236,7 +236,7 @@
     // 同一个标签页里别的 frame（比如嵌入的播放器）如果也在翻译，让它停下
     XLS.bg('session.claim', { frame: FRAME }).catch(() => {});
 
-    const settings = await XLS.loadSettings();
+    const settings = await XLS.useSettings();
     if (entry.starting !== token) return;
     entry.overlay.applySettings(settings);
     entry.overlay.message(''); // 清掉上次的出错提示
@@ -262,7 +262,7 @@
     if (r.width && r.width < 160) return; // 太小的（头像动图等）不加
     if (IS_X && /tweet_video_thumb/.test(video.poster || '')) return; // X 的 GIF 动图没有声音，不加
     const overlay = new XLS.Overlay(video, () => toggle(video));
-    XLS.loadSettings().then((s) => overlay.applySettings(s));
+    XLS.useSettings().then((s) => overlay.applySettings(s));
     const entry = { overlay, session: null, starting: null };
     attached.set(video, entry);
     // 同一个 <video> 换了片源：换成别的视频就结束旧会话；还是同一个视频（换清晰度、YouTube 广告放完）就当作跳转，换一条新连接
@@ -384,9 +384,10 @@
   XLSI18N.onChange(() => { for (const e of attached.values()) { e.overlay.relabel(); e.session?._showModel(); } });
   chrome.storage.onChanged.addListener((ch) => {
     if (!ch.settings || !XLS.alive()) return;
-    XLS.loadSettings().then((s) => {
+    XLS.useSettings().then((s) => {
       attached.forEach((e) => {
         e.overlay.applySettings(s);
+        if (e.session && !s.keysOff !== !e.session.baseSettings.keysOff) e.session.rekey(s);
         if (e.session) { e.session.pres.mode = s.subtitleMode || 'both'; e.session.pres.waitMs = (s.liveTgtWait ?? 0) * 1000; }
       });
     });

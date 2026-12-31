@@ -43,6 +43,10 @@ i[data-icon] svg { width: 100%; height: 100%; }
 .group { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .opt { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 24px; padding: 14px 18px; border-top: 1px solid var(--line-soft); }
 .opt:first-child { border-top: none; }
+#offBox, #offNote { margin-bottom: 14px; }
+#offNote { margin-top: 14px; }
+.keys-off #keyList .info, .keys-off #keyList .ctl { opacity: .5; }
+.keys-off #tiers { opacity: .6; }
 .opt .info { min-width: 0; }
 .lbl { display: flex; align-items: center; gap: 8px; font-weight: 550; }
 .desc { margin-top: 2px; color: var(--mute); font-size: 12.5px; line-height: 1.5; }

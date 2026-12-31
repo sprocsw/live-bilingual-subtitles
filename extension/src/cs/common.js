@@ -45,6 +45,8 @@
     routeMode: 'auto',             // 旧设置（12-15 前）：实时同传省钱自动换 / 只用 provider 那家。现在看 tiers，升级时已经转过去
     tiers: XLSRoute.DEFAULT_TIERS(), // 四档各自怎么选模型（route-core.js）：{ text, replay, live, voice } 各 { mode: auto|fixed, pick, off: [] }
     liveUse: 'listen',             // 直播只看字幕时：listen 实时听写 + 翻文字（便宜）| voice 也用同传模型
+    localFree: true,               // 本机免费：没有 Key、或别家都用不了时，用 TinyASR 听写 + Chrome 自带翻译（offscreen/local.js），不花钱
+    keysOff: false,                // 「关闭所有 Key」：一把都不用，全走本机免费的；Key 还存着（route-core.js 的 live）
     healthProbe: true,             // 后台每天用最小的请求试一次各把 Key（不到 0.01 美分），坏了的提前排到最后
     keys: { gemini: '', geminiPaid: '', openai: '', qwen: '', claude: '', cpa: '' }, // cpa：本机 CLIProxyAPI 的 Key； geminiPaid：免费层额度用完后换用的 Gemini 付费 Key（可不填）
     qwen: { region: 'cn-beijing', workspaceId: '' },
@@ -83,6 +85,7 @@
     'gemini-asr': { name: 'Gemini Transcribe Live 1', sampleRate: 16000, srcLatency: 1.0, tgtLatency: 3.0, asr: true, keyName: 'gemini' },
     'qwen-asr': { name: T('千问 qwen3-asr-flash-realtime', 'Qwen qwen3-asr-flash-realtime'), sampleRate: 16000, srcLatency: 0.8, tgtLatency: 2.5, asr: true, keyName: 'qwen' },
     'openai-asr': { name: 'OpenAI gpt-live-transcribe', sampleRate: 24000, srcLatency: 1.0, tgtLatency: 3.0, asr: true, keyName: 'openai' },
+    'local-asr': { name: 'TinyASR', sampleRate: 16000, srcLatency: 1.5, tgtLatency: 3.0, asr: true },
   });
   providers(); XLSI18N.onChange(providers);
   // 播放器原生全屏时用的那条字幕轨是我们自己加的，不算视频自带的
@@ -96,8 +99,12 @@
     const tier = R.liveTier(s, s.dub);
     let list = R.list(tier, s, health, now, { dub: s.dub });
     if (tier === 'live' && R.tierCfg(s, 'live').mode !== 'fixed') list = [...list, ...R.list('voice', s, health, now)];
+    // 选了用同传、可一家同传都没有：只看字幕时用本机的
+    if (!list.length && !s.dub) list = R.list('live', s, health, now).filter((r) => r.cred === 'local');
     // 一个能用的都没有（没填 Key）：照旧给一项，连接时会提示"还没填 Key"
     if (!list.length) { const c = R.CANDS[tier][0]; list = [{ ...c, tier, rkey: tier + ':' + c.id, key: '', bad: null, nokey: true }]; }
+    // 本机的垫底：排在同传后面
+    list = [...list.filter((r) => r.cred !== 'local'), ...list.filter((r) => r.cred === 'local')];
     const good = list.filter((r) => !r.bad), bad = list.filter((r) => r.bad);
     return [...good, ...bad].map((r) => ({ ...r, id: r.rkey, cid: r.id, coolUntil: r.bad ? r.bad.until : 0 }));
   };
@@ -142,6 +149,9 @@
     return s;
   };
 
+  // 网页里的脚本用这个：开了「关闭所有 Key」就当一把都没填。设置页、小窗要存回去，用上面那个
+  XLS.useSettings = async () => XLSRoute.live(await XLS.loadSettings());
+
   // 发给后台的消息；后台不在时自动重试一次（MV3 后台可能刚被唤醒）
   XLS.bg = async (type, payload = {}) => {
     for (let i = 0; i < 2; i++) {
@@ -156,6 +166,12 @@
         await new Promise((r) => setTimeout(r, 300));
       }
     }
+  };
+
+  // 后台在做本机的活时可能要先下语言包：超过一秒没回来，就每秒问一次下到哪了，交给 say 显示
+  XLS.bgLocal = async (type, payload, say) => {
+    const t = setInterval(() => XLS.bg('local.status').then((r) => { const m = XLSRoute.localSay(r?.st); if (m) say(m); }, () => {}), 1000);
+    try { return await XLS.bg(type, payload); } finally { clearInterval(t); }
   };
 
   XLS.log = (...a) => console.debug('[XLS]', ...a);

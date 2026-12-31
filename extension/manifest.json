@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_name__",
   "default_locale": "en",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "minimum_chrome_version": "116",
   "description": "__MSG_desc__",
   "permissions": [
@@ -81,6 +81,9 @@
       "run_at": "document_idle"
     }
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
   "options_page": "options/options.html",
   "action": {
     "default_title": "__MSG_name__",

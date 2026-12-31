@@ -169,15 +169,16 @@
         const i0 = Math.max(0, Math.round((from - t0) * SR)), i1 = Math.min(pcm.length, Math.round((cut - t0) * SR));
         const wavStart = t0 + i0 / SR;
         if (i1 - i0 < SR * 0.5 || cut - p < 0.3) return this._wait(700);
-        const res = await XLS.bg('la.process', { wav: wavB64(pcm.subarray(i0, i1)), langName: this.langName, context: this.ctx.slice(-4), keepFrom: Math.max(0, p - wavStart) });
+        const res = await XLS.bgLocal('la.process', { wav: wavB64(pcm.subarray(i0, i1)), langName: this.langName, context: this.ctx.slice(-4), keepFrom: Math.max(0, p - wavStart), sid: this.s.info?.key || '' }, (m) => this.s.ui.message(m, 2500));
         if (gen !== this.gen || this.s.stopped) return;
         this._accept(res, wavStart, p, cut);
         if (res.cid) { const v = globalThis.XLSRoute?.cand('text', res.cid)?.short; if (v && v !== this.s._tlVia) { this.s._tlVia = v; this.s._showModel(); } }
+        if (!!this.local !== (res.asr === 'local')) { this.local = res.asr === 'local'; this.s._showModel(); }
         this.prevCut = cut;
         this.fails = 0;
         this.bad = 0;
         this.status = 'ok';
-        XLS.bg('usage.add', { provider: 'gemini-la', sec: Math.round(cut - wavStart) }).catch(() => {});
+        if (!this.local) XLS.bg('usage.add', { provider: 'gemini-la', sec: Math.round(cut - wavStart) }).catch(() => {});
       } catch (e) {
         if (gen !== this.gen) return;
         this.fails++;

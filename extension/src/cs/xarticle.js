@@ -20,7 +20,7 @@
   const norm = (s) => s.replace(/[\s\u200b\ufeff]+/g, '');
 
   let settings = null;
-  const load = async () => { settings = await XLS.loadSettings(); sync(); };
+  const load = async () => { settings = await XLS.useSettings(); sync(); };
 
   // ---------------- 往编辑器里放 ----------------
   class Stop extends Error {}

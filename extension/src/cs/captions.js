@@ -287,7 +287,7 @@
       const tgt = this.s._tgtById();
       const context = this.s.cache.src.filter((c) => c.e <= range[0] + 0.1 && tgt.get(c.id)).slice(-4).map((c) => ({ t: c.t, tr: tgt.get(c.id).t }));
       try {
-        const r = await XLS.bg('cc.translate', { words, langName, context, cjk: this.cjk, auto: !!this.src.auto, noTl: st.subtitleMode === 'source' });
+        const r = await XLS.bgLocal('cc.translate', { words, src: this.lang, langName, context, cjk: this.cjk, auto: !!this.src.auto, noTl: st.subtitleMode === 'source' }, (m) => this.s.ui.message(m, 2500));
         if (gen !== this.gen || this.s.stopped) return;
         const cues = [];
         for (const x of r.sents || []) {

@@ -80,8 +80,10 @@ const ALLOWED_HOSTS = {
 let ruleSeq = Math.floor(Math.random() * 1e8) + 1;
 const ruleTabs = new Map(); // ruleId → tabId
 
+// 要用 Key 的地方都从这里读设置：开了「关闭所有 Key」就当一把都没填
+const useSettings = async () => XLSRoute.live((await chrome.storage.local.get('settings')).settings);
 async function arm(tabId, provider, url, dev) {
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = await useSettings();
   provider = { 'qwen-asr': 'qwen', 'openai-asr': 'openai' }[provider] || provider; // 实时听写和同传用同一家的同一把 Key
   const key = settings?.keys?.[provider];
   if (!key) throw new Error(T('没有填 ', 'No API key for ') + provider + T(' 的 API Key', ''));
@@ -247,13 +249,13 @@ async function markGood(tier, cid) {
 }
 
 async function geminiKey(use) {
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = await useSettings();
   const free = settings?.geminiFreeTier !== false;
   let keys, ids = [];
   if (use === 'tl' && settings?.tlGeminiKey) keys = [settings.tlGeminiKey];
   else {
     // 按「回放」那一档的顺序（免费层坏了排后面；固定用哪个就只用哪个）
-    const list = RT.list('replay', settings, await healthGet());
+    const list = RT.list('replay', settings, await healthGet()).filter((r) => r.cred !== 'local');
     keys = list.map((r) => r.key); ids = list.map((r) => r.id);
   }
   if (!keys.length) throw new Error(use === 'tl' ? T('文字翻译要用 Gemini API Key（设置页）', 'Text translation needs a Gemini API key (add it in settings)') : T('回放提前听写要用 Gemini Key（设置页）', 'Transcribing recorded videos ahead needs a Gemini API key (add it in settings)'));
@@ -300,7 +302,50 @@ async function gpostOnce(path, body, { key, base, timeout = 90000 }) {
   return d;
 }
 const laOld = new Set(); // 用不了 Transcribe 1 的 Key（本次后台运行期间）
-async function laProcess({ wav, langName, context = [], keepFrom = 0 }) {
+// ---------------- 本机免费（offscreen/local.js）：不要 Key ----------------
+let localBusy = 0; // 有几件本机的活在做：页面隔一秒来问一次进度，没有就不去打扰离屏页面
+async function local(msg) {
+  localBusy++;
+  try { await ensureOffscreen(); return await offscreen(msg); } catch (e) { throw new Error(RT.localErr(e.message)); } finally { localBusy--; }
+}
+// 用 Chrome 自带的翻译。src：原文是什么语言，不知道就按文字猜
+async function localTl(texts, langName, src) {
+  const tgt = RT.LANG_CODE[langName] || 'zh';
+  let from = RT.trCode(src);
+  if (!from || from === 'und') {
+    const d = await chrome.i18n.detectLanguage(texts.join('\n')).catch(() => null);
+    from = RT.trCode(d?.languages?.[0]?.language || 'en');
+  }
+  if (from === tgt) return texts; // 本来就是这种语言
+  return (await local({ type: 'local.tl', texts, src: from, tgt })).out;
+}
+async function laLocal({ wav, langName, context, keepFrom, sid }, settings) {
+  let r;
+  try { r = await local({ type: 'local.asr', wav, sid: String(sid || ''), hant: RT.LANG_CODE[langName] === 'zh-Hant' }); } catch (e) {
+    await markBad('replay', 'local', e.message, 0, settings).catch(() => {});
+    throw e;
+  }
+  markGood('replay', 'local').catch(() => {});
+  let text = '';
+  const ann = r.words.map((w) => { text += (text && !w.join ? ' ' : '') + w.t; return { text: w.t, start_offset: w.s, end_offset: w.e }; });
+  const sents = toSentences(text, ann, keepFrom - 0.05), out = { sents, ovl: [], usage: {}, asr: 'local' };
+  if (!sents.length) return out;
+  const { tr, tok, via, cid, switched, why } = await translateSents(sents, langName, context, settings, r.lang);
+  sents.forEach((x, i) => { x.tr = tr[i]; });
+  return { ...out, usage: { textTok: tok }, via, cid, switched, why };
+}
+// 回放提前听写：按「回放」那一档的顺序。排在前面的 Key 没额度、不能用，就接着用本机的，不等下一次
+async function laProcess(msg) {
+  const m = { context: [], keepFrom: 0, ...msg };
+  const settings = (await useSettings()) || {};
+  const list = RT.list('replay', settings, await healthGet()), lo = list.find((r) => r.id === 'local' && r.key);
+  if (lo && list[0] === lo) return laLocal(m, settings);
+  try { return await laGemini(m); } catch (e) {
+    if (!lo || !['auth', 'billing', 'rate', 'model'].includes(RT.classify(e.message, e.status))) throw e;
+    return laLocal(m, settings);
+  }
+}
+async function laGemini({ wav, langName, context, keepFrom }) {
   const g = await geminiKey();
   // Gemini Transcribe 1（12-10 出的，比 3.5 便宜一半、多人说话分得更准）；这把 Key 用不了它就退回 3.5，记住不再试
   const want = g.settings?.laTranscribeModel || (laOld.has(g.key) ? 'gemini-3.5-transcribe' : 'gemini-transcribe-1');
@@ -391,7 +436,7 @@ const qwenTextBase = (settings) => devUrl(settings, 'qwenText') || (settings.qwe
 const CLAUDE_API = 'https://api.anthropic.com/v1/messages';
 const OPENAI_API = 'https://api.openai.com/v1';
 let TL_NAMES = {};
-const tlNames = () => { TL_NAMES = { 'gemini-free': T('Gemini 免费层', 'Gemini free tier'), openai: T('OpenAI（gpt-6-luna）', 'OpenAI (gpt-6-luna)'), 'openai-paid': 'OpenAI', 'gemini-credit': T('Gemini 付费 Key', 'Gemini paid key'), claude: T('Claude（Sonnet）', 'Claude (Sonnet)'), qwen: T('千问（qwen3.8-flash）', 'Qwen (qwen3.8-flash)'), compat: T('其他模型', 'Other model'), 'gemini-over': T('Gemini 付费 Key', 'Gemini paid key') }; };
+const tlNames = () => { TL_NAMES = { local: T('Chrome 自带翻译', 'Chrome’s built-in translation'), 'gemini-free': T('Gemini 免费层', 'Gemini free tier'), openai: T('OpenAI（gpt-6-luna）', 'OpenAI (gpt-6-luna)'), 'openai-paid': 'OpenAI', 'gemini-credit': T('Gemini 付费 Key', 'Gemini paid key'), claude: T('Claude（Sonnet）', 'Claude (Sonnet)'), qwen: T('千问（qwen3.8-flash）', 'Qwen (qwen3.8-flash)'), compat: T('其他模型', 'Other model'), 'gemini-over': T('Gemini 付费 Key', 'Gemini paid key') }; };
 tlNames(); XLSI18N.onChange(tlNames);
 const TL_COOL_RE = /quota|RESOURCE_EXHAUSTED|rate.?limit|too many requests|exceeded|insufficient|credit balance|billing|余额|额度|欠费|Arrearage/i;
 const devUrl = (settings, name) => { const d = settings?.devEndpoints?.[name]; return d && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(d) ? d.replace(/\/+$/, '') : null; };
@@ -400,6 +445,7 @@ function geminiPaidSpent(u = {}) {
   return (u.gemini || 0) / 60 * 0.037 + (u['gemini-asr'] || 0) / 60 * 0.0064 + ((u['tl:gemini-credit'] || 0) + (u['tl:gemini-over'] || 0)) * 0.5e-6;
 }
 async function tlRoutes(settings) {
+  settings = settings || {}; // 刚装好、什么都没设过
   const cfg = RT.tierCfg(settings, 'text');
   // 旧设置（没升级过的）：只用自定义接口 / 只用 Gemini
   const ch = cfg.mode === 'fixed' ? 'auto' : settings?.tlChannel || 'auto';
@@ -427,6 +473,7 @@ async function tlRoutes(settings) {
   if (c.base && c.key && c.model) { try { list.push({ id: 'compat', kind: 'compat', cfg: compatCfg(settings) }); } catch (e) {} }
   if (oa && !oaCredit) list.push({ id: 'openai-paid', ...oa });
   if (creditKey && over) list.push({ id: 'gemini-over', kind: 'gemini', g: gem(creditKey) });
+  if (RT.keyOf('local', settings)) list.push({ id: 'local', kind: 'local' }); // 不要 Key 的垫底
   const now = Date.now();
   // 候选编号：「OpenAI 常规付费」「Gemini 赠金用完后」是同一个候选排到了后面
   list.forEach((r) => { r.cid = { 'openai-paid': 'openai', 'gemini-over': 'gemini-credit' }[r.id] || r.id; });
@@ -446,6 +493,7 @@ async function tlRoutes(settings) {
 }
 // 设置页显示"现在按什么顺序"（用页面上还没保存的设置算）
 async function tlOrder({ settings }) {
+  settings = RT.live(settings);
   const { usage = {} } = await chrome.storage.local.get('usage');
   const spent = geminiPaidSpent(usage[new Date().toISOString().slice(0, 7)]);
   try { return { spent, list: (await tlRoutes(settings)).map((r) => ({ id: r.id, cid: r.cid, name: r.name, coolUntil: r.coolUntil || 0, why: r.bad ? RT.badText(r.bad) : '' })) }; } catch (e) { return { spent, list: [], err: e.message }; }
@@ -510,7 +558,8 @@ async function translateOnce(prompt, n, r, retry) {
   return { arr, tok: res.usageMetadata?.totalTokenCount || 0 };
 }
 // 用一家翻一批：句数对不上或有重复就在同一家重做一次
-async function translateWith(r, sents, prompt) {
+async function translateWith(r, sents, prompt, langName, src) {
+  if (r.kind === 'local') return { tr: await localTl(sents.map((x) => x.t), langName, src), tok: 0 };
   let { arr: tr, tok } = await translateOnce(prompt, sents.length, r, false);
   const ok = (a) => a.length === sents.length && a.every((x) => typeof x === 'string' && x.trim());
   // 相邻两句原文不同、译文却一模一样：模型把两句的意思并成一句又重复了一遍，字幕会对不上说话
@@ -524,14 +573,14 @@ async function translateWith(r, sents, prompt) {
   }
   return { tr: tr.map((x) => (typeof x === 'string' ? x : '')), tok };
 }
-async function translateSents(sents, langName, context, settings) {
+async function translateSents(sents, langName, context, settings, src = '') {
   const prompt = tlPrompt(sents, langName, context);
   const routes = await tlRoutes(settings);
   const fails = [];
   for (const r of routes) {
     try {
-      const out = await translateWith(r, sents, prompt);
-      if (r.cid) { addUsage('tl:' + r.id, out.tok).catch(() => {}); if (r.coolUntil) markGood('text', r.cid).catch(() => {}); }
+      const out = await translateWith(r, sents, prompt, langName, src);
+      if (r.cid) { if (out.tok) addUsage('tl:' + r.id, out.tok).catch(() => {}); if (r.coolUntil) markGood('text', r.cid).catch(() => {}); }
       return { ...out, via: TL_NAMES[r.id] || '', cid: r.cid || '', switched: fails.length > 0, why: fails.map((f) => f.name).join(T('、', ', ')) };
     } catch (e) {
       if (routes.length === 1) throw e;
@@ -548,6 +597,7 @@ async function translateSents(sents, langName, context, settings) {
 // 每档：怎么选（auto/fixed）、按顺序会用哪几个、每个候选有没有 Key、最近坏没坏（原因）
 async function tierStatus({ settings, dub = false } = {}) {
   if (!settings) ({ settings } = await chrome.storage.local.get('settings'));
+  const raw = settings; settings = RT.live(raw);
   const health = await healthGet(), now = Date.now();
   const out = {};
   for (const tier of Object.keys(RT.TIERS)) {
@@ -561,7 +611,7 @@ async function tierStatus({ settings, dub = false } = {}) {
     const cands = RT.CANDS[tier].map((c) => {
       const key = RT.keyOf(c.cred, settings);
       const bad = key ? RT.badOf(tier, c, settings, health, now) : null;
-      return { id: c.id, name: c.name, short: c.short, price: c.price, hasKey: !!key, off: (cfg.off || []).includes(c.id), bad: bad ? RT.badText(bad, now) : '', badKind: bad?.kind || '', badMsg: bad?.why || '', at: order.indexOf(c.id) };
+      return { id: c.id, name: c.name, short: c.short, price: c.price, hasKey: !!key, shut: !key && !!RT.keyOf(c.cred, raw), off: (cfg.off || []).includes(c.id), bad: bad ? RT.badText(bad, now) : '', badKind: bad?.kind || '', badMsg: bad?.why || '', at: order.indexOf(c.id) };
     });
     out[tier] = { mode: cfg.mode, pick: cfg.pick, order, cands };
   }
@@ -598,10 +648,10 @@ async function probeOne(cred, key, settings) {
 }
 async function tierCheck({ force = false, settings } = {}) {
   if (!settings) ({ settings } = await chrome.storage.local.get('settings'));
-  if (!settings) return { skipped: true };
+  if (!settings || settings.keysOff) return { skipped: true }; // Key 都关着：一把也不试
   // 关了自动检查，或在跑测试（用仿真服务器）：只在设置页点「重新检查」时才试
   if (!force && (settings.healthProbe === false || (settings.devEndpoints && Object.keys(settings.devEndpoints).length))) return { skipped: true };
-  const creds = [...new Set(Object.values(RT.CANDS).flat().map((c) => c.cred))];
+  const creds = [...new Set(Object.values(RT.CANDS).flat().map((c) => c.cred))].filter((c) => c !== 'local'); // 本机的不用试
   const keys = Object.fromEntries(creds.map((c) => [c, RT.keyOf(c, settings)]).filter(([, k]) => k));
   const sig = Object.entries(keys).map(([c, k]) => c + RT.sig(k)).sort().join(',');
   const { probeAt = 0, probeSig = '' } = await chrome.storage.local.get(['probeAt', 'probeSig']);
@@ -636,7 +686,7 @@ async function tierCheck({ force = false, settings } = {}) {
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area !== 'local' || !ch.settings) return;
   const a = ch.settings.oldValue, b = ch.settings.newValue;
-  if (!b || JSON.stringify(a?.keys) === JSON.stringify(b.keys) && a?.tlGeminiKey === b.tlGeminiKey && JSON.stringify(a?.tlCompat) === JSON.stringify(b.tlCompat) && a?.geminiFreeTier === b.geminiFreeTier) return;
+  if (!b || JSON.stringify(a?.keys) === JSON.stringify(b.keys) && a?.tlGeminiKey === b.tlGeminiKey && JSON.stringify(a?.tlCompat) === JSON.stringify(b.tlCompat) && a?.geminiFreeTier === b.geminiFreeTier && !a?.keysOff === !b.keysOff) return;
   if (b.healthProbe === false || (b.devEndpoints && Object.keys(b.devEndpoints).length)) return;
   clearTimeout(self._probeT);
   self._probeT = setTimeout(() => tierCheck({}).catch(() => {}), 3000);
@@ -644,8 +694,8 @@ chrome.storage.onChanged.addListener((ch, area) => {
 
 // ---------------- 自带字幕：内容脚本把字幕里的词（带时间）送过来，这里按句切开、翻译 ----------------
 // words: [{t, s, e}]（按时间排好）；cjk：原文是中日文（词之间不加空格）；auto：自动字幕（多半没标点，按停顿断句）
-async function ccTranslate({ words, langName, context = [], cjk = false, auto = false, noTl = false }) {
-  const { settings } = await chrome.storage.local.get('settings');
+async function ccTranslate({ words, langName, context = [], cjk = false, auto = false, noTl = false, src = '' }) {
+  const settings = await useSettings();
   let text = '';
   const ann = [];
   for (const w of words) {
@@ -659,7 +709,7 @@ async function ccTranslate({ words, langName, context = [], cjk = false, auto = 
   const hasPunct = /[.!?。！？]/.test(text);
   const sents = toSentences(text, ann, -Infinity, { soft: auto && !hasPunct ? { after: 4, gap: 0.25, max: 9 } : auto ? { after: 5, gap: 0.3, max: 11 } : { after: 7, gap: 0.6 } });
   if (!sents.length || noTl) return { sents, usage: { textTok: 0 } }; // 只要原文：不翻译
-  const { tr, tok, via, cid, switched, why } = await translateSents(sents, langName, context, settings);
+  const { tr, tok, via, cid, switched, why } = await translateSents(sents, langName, context, settings, src);
   sents.forEach((x, i) => { x.tr = tr[i]; });
   return { sents, usage: { textTok: tok }, via, cid, switched, why };
 }
@@ -696,7 +746,7 @@ async function xRoutes(settings, which) {
   const sel = XLSRoute.xPick(settings, X_SETS[which]);
   const mk = (id) => xRoute(settings, id, sel[id]);
   const list = XLSRoute.xOrder(settings, X_SETS[which]).flatMap((id) => { try { return [mk(id)]; } catch (e) { return []; } });
-  if (!list.length) throw new Error(T('还没填 Key：点浏览器右上角的插件图标，在「API Key」里填一家就能用', 'No key yet: click the extension icon at the top right of the browser and add one provider under “API keys”'));
+  if (!list.length) throw new Error(settings.keysOff ? T('Key 都关着，用不了这个：到设置页「API Key」关掉「关闭所有 Key」就能用', 'This needs a key, and all keys are off. Turn off “Turn off all keys” under “API keys” in settings') : T('还没填 Key：点浏览器右上角的插件图标，在「API Key」里填一家就能用', 'No key yet: click the extension icon at the top right of the browser and add one provider under “API keys”'));
   const now = Date.now();
   const cooled = (r) => routeCool['tl-' + r.id] > now;
   return [...list.filter((r) => !cooled(r)), ...list.filter(cooled)];
@@ -770,7 +820,7 @@ function xContent(kind, prompt, images = []) {
   return imgs.length ? [...imgs.map((url) => ({ type: 'image_url', image_url: { url } })), { type: 'text', text: prompt }] : prompt;
 }
 async function xRun(which, prompt, images, opts) {
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = await useSettings();
   const routes = await xRoutes(settings || {}, which);
   const fails = [];
   for (const r of routes) {
@@ -860,7 +910,7 @@ async function xEdit({ text, context, to = '', tight = false }) {
   const draft = String(text || '').trim();
   if (!draft) throw new Error(T('回复框是空的', 'The reply box is empty'));
   if (to && !EDIT_LANGS[to]) to = '';
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = await useSettings();
   const skill = settings?.xEditSkill !== false, max = settings?.xEditShort || (tight && xLen(draft) > X_MAX) ? X_MAX : 0;
   const run = editRun(draft);
   const ctx = typeof context === 'string' ? { text: context ? `我正在回复的帖子：\n${context.slice(0, 1500)}` : '', images: [] } : await xEditContext(context, settings);
@@ -884,7 +934,7 @@ async function squeeze(run, text, skill, must = false) {
 async function xShort({ text, base = '' }) {
   const draft = String(text || '').trim();
   if (!draft) throw new Error(T('回复框是空的', 'The reply box is empty'));
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = await useSettings();
   const out = await squeeze(editRun(draft), draft, settings?.xEditSkill !== false, true);
   return { text: out, len: xLen(out), max: X_MAX, diff: editDiff(base || draft, out) };
 }
@@ -930,7 +980,7 @@ function walkUp(settings, id) {
 }
 async function xCtxWarm({ id }) {
   if (!/^\d+$/.test(id || '')) return false;
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = await useSettings();
   walkUp(settings, id);
   return true;
 }
@@ -984,7 +1034,7 @@ async function xCopy({ post, id, url }) {
   let full = null;
   if (/^\d+$/.test(id || '')) {
     try {
-      const { settings } = await chrome.storage.local.get('settings');
+      const settings = await useSettings();
       const r = await fetch((settings?.devEndpoints?.fx || 'https://api.fxtwitter.com/i/status/') + id, { signal: AbortSignal.timeout(4000) });
       if (r.ok) full = (await r.json()).tweet || null;
     } catch (e) {}
@@ -996,7 +1046,7 @@ async function xCopy({ post, id, url }) {
 const mediaSeen = new Map(); // 帖子编号 → 正在查或查到的结果：鼠标移到按钮上就开始查，点的时候不用再等
 async function xMedia({ post, id, quick }) {
   if (quick) return mediaPlan({ post, id });
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = await useSettings();
   let full = null;
   if (/^\d+$/.test(id || '')) {
     if (!mediaSeen.has(id)) {
@@ -1059,7 +1109,7 @@ async function xParentFill(post, id) {
   }
   const plain = String(post.text || '').replace(/https?:\/\/\S+/g, '').trim();
   if (!/^\d+$/.test(id || '') || plain.length >= 80 || post.images?.length || post.quote || post.card) return post;
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = await useSettings();
   const up = await Promise.race([
     (async () => { const t = await fxTweet(settings, id); return t?.replying_to_status ? fxTweet(settings, t.replying_to_status) : null; })(),
     new Promise((res) => setTimeout(() => res(null), 8000)),
@@ -1232,7 +1282,7 @@ const xVia = (r) => `${X_NAMES[r.id]} ${r.id === 'claude' ? r.model.replace(/^cl
 //   emit({type:'delta', text}) 新出的字
 // opts.more：第一条（带图）后面接着的对话，「问」下面接着问时用
 async function xRunStream(which, prompt, images, opts, emit, signal) {
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = await useSettings();
   const routes = await xRoutes(settings || {}, which);
   const fails = [];
   for (const r of routes) {
@@ -1264,7 +1314,7 @@ async function xRunStream(which, prompt, images, opts, emit, signal) {
 const DUB_TTS = 'qwen3-tts-flash';
 const DUB_LANG = { zh: 'Chinese', en: 'English', ja: 'Japanese', ko: 'Korean', es: 'Spanish', fr: 'French', de: 'German', ru: 'Russian', it: 'Italian', pt: 'Portuguese' };
 async function qwenTtsUrl() {
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = await useSettings();
   const key = settings?.keys?.qwen;
   if (!key) throw new Error(T('「同」配音要千问 Key（设置页「API Key」里填）', '“Dub” needs a Qwen key (add it under “API keys” in settings)'));
   const q = settings.qwen || {};
@@ -1385,7 +1435,7 @@ const pinfo = (p) => (p ? { pg: p.g, page: p.age } : {});
 
 // 灰字：回答写完后，用刚才答的那家再问一次「读者下一句会问什么」（要求在 next-ask.js）。前面的内容都在缓存里，只多花一点；没猜成就算了，不换家、不报错
 async function xAskNext({ route, ctx, ...msg }) {
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = await useSettings();
   if (settings?.xAskNext === false || !ctx) return { text: '' };
   const r = (await xRoutes(settings || {}, 'an')).find((x) => x.id === route);
   if (!r) return { text: '' };
@@ -1477,6 +1527,7 @@ async function modelCheck(force = false) {
     const up = await upLoad();
     if (!force && now - up.at < DAY) return up;
     const { settings = {} } = await chrome.storage.local.get('settings');
+    if (settings.keysOff) return up; // Key 都关着：不去查
     if (settings.devEndpoints && !devUrl(settings, 'models')) return up; // 自动测试里没给假的列表：不去碰真接口
     const lines = XLSRoute.X_LINES.map((l) => l.id).filter((id) => id !== 'compat' && XLSRoute.xKey(settings, id));
     const picks = Object.keys(XLSRoute.X_FEATS).map((f) => [f, XLSRoute.xPick(settings, f)]);
@@ -1517,7 +1568,7 @@ const upAct = ({ act, line, from, to }) => upTurn(async () => {
   if (!upLine(line)) throw new Error('bad');
   if (act === 'take') {
     const effs = [...new Set(upUses(settings, line, from).map((f) => XLSRoute.xPick(settings, f)[line].effort))];
-    await Promise.all(effs.map((e) => tryModel(settings, line, to, e)));
+    if (!settings.keysOff) await Promise.all(effs.map((e) => tryModel(settings, line, to, e)));
     await upSwap(line, from, to);
     const a = up.ask.find((x) => x.line === line && x.to === to);
     up.log.unshift({ line, from, to, at: Date.now(), old: a?.old || null, price: a?.price || null });
@@ -1608,9 +1659,13 @@ const handlers = {
   'dub.tts': (msg) => dubTts(msg),
   'cc.translate': (msg) => ccTranslate(msg),
   'tl.order': (msg) => tlOrder(msg),
-  'live.tl': async ({ text, langName, context = [] }) => {
-    const { settings } = await chrome.storage.local.get('settings');
-    const r = await translateSents([{ t: text }], langName, context, settings);
+  // 「本机免费」：离屏页面开好没有、正在下什么、提前下一种语言
+  'local.ensure': async () => { await ensureOffscreen(); return { ok: true }; },
+  'local.status': async () => (localBusy ? offscreen({ type: 'local.status' }) : { st: null }),
+  'local.get': ({ lang }) => local({ type: 'local.get', lang }),
+  'live.tl': async ({ text, langName, context = [], src = '' }) => {
+    const settings = await useSettings();
+    const r = await translateSents([{ t: text }], langName, context, settings, src);
     return { text: r.tr[0] || '', via: r.via, cid: r.cid, switched: r.switched, why: r.why };
   },
   'page.state': (msg) => pageState(msg),
@@ -1794,7 +1849,7 @@ async function hasOffscreen() {
 let creating = null;
 async function ensureOffscreen() {
   if (await hasOffscreen()) return;
-  creating = creating || chrome.offscreen.createDocument({ url: OFFSCREEN, reasons: ['USER_MEDIA'], justification: '取标签页的声音做实时字幕' }).finally(() => { creating = null; });
+  creating = creating || chrome.offscreen.createDocument({ url: OFFSCREEN, reasons: ['USER_MEDIA', 'WORKERS'], justification: '取标签页的声音做实时字幕；不填 Key 时在本机听写、翻译' }).finally(() => { creating = null; });
   await creating;
 }
 async function offscreen(msg) {

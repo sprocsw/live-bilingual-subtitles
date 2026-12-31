@@ -88,6 +88,10 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'cap.active': setActive(m.subId, m.on); return { ok: true };
       case 'cap.duck': duck(m.tabId, m.on); return { ok: true };
       case 'cap.dub': dub(m.tabId, m.b64, m.rate); return { ok: true };
+      case 'local.asr': return LOCAL.asr(m);
+      case 'local.tl': return LOCAL.tl(m);
+      case 'local.get': return LOCAL.get(m);
+      case 'local.status': return { st: LOCAL.status() };
     }
     return { error: 'unknown ' + m.type };
   })().then(reply, (e) => reply({ error: e.message || String(e) }));

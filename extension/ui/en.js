@@ -11,7 +11,11 @@
     // 设置页：顶部和分类
     '改动自动保存': 'Changes save automatically', '跟随浏览器': 'Same as browser', '中文': '中文', '界面语言': 'Language', '用量和字幕': 'Usage & saved', '高级': 'Advanced',
     // API Key
-    '填一家就能用。只想填一把的话选 Gemini，字幕和 X 帖子它都能做。Key 只存在这台电脑上。': 'One provider is enough. If you only want one key, pick Gemini: it does both subtitles and X posts. Keys stay on this computer.',
+    '填一家就能用，不填也有免费的（见下面）。只想填一把的话选 Gemini，字幕和 X 帖子它都能做。Key 只存在这台电脑上。': 'One provider is enough, and there is a free mode with no key at all (see below). If you only want one key, pick Gemini: it does both subtitles and X posts. Keys stay on this computer.',
+    '关闭所有 Key': 'Turn off all keys', '打开后一把 Key 都不用，也不花钱。字幕和 X 帖子「翻」改用本机免费的；「问」「改」「英」「同」用不了。填好的 Key 都留着，关掉这个开关就恢复。': 'No key is used and nothing is charged. Subtitles and translating X posts switch to the free local mode; Ask, Fix, EN and Dub stop working. Your keys stay saved and come back when you turn this off.',
+    '「关闭所有 Key」开着，现在都用本机免费的，下面先改不了。到「API Key」关掉它就恢复。': '“Turn off all keys” is on, so everything uses the free local mode and these can’t be changed. Turn it off under “API keys” to get them back.',
+    '不填 Key 也能用': 'Works without a key', '本机免费': 'Free local mode', '没填 Key，或者填的几家都用不了时，用这台电脑自己听写（TinyASR）、翻译（Chrome 自带，138 以上）。不花钱，声音不发给别人。没有大模型准，也没有配音。': 'With no key, or when none of your providers work, this computer does the job itself: TinyASR transcribes and Chrome (138 or later) translates. It’s free and no audio leaves your computer. Less accurate than the big models, and no dubbing.',
+    '语言包': 'Language packs', '第一次用某种语言会自动下载，约 35 MB。也可以在这里先下好。': 'Downloaded automatically the first time you use a language, about 35 MB. You can also get them here in advance.', '视频里说的语言': 'Language spoken in the video', '下载': 'Download', '删掉语言包': 'Delete packs',
     '让 AI 帮你配': 'Let your AI set it up', '点右边复制一段话，连同你的 Key 发给电脑上的 AI（Claude Code、Codex 这种能改文件的）。它写好以后，你点开插件就生效。': 'Copy the message and send it, with your keys, to an AI that can edit files on your computer (Claude Code, Codex and so on). When it’s done, open the extension and everything works.', '复制给 AI 的话': 'Copy the message',
     '听声音、翻文字、X 帖子都能做，有免费额度。绑了付费账号的，到下面「更多 Key 选项」关掉「免费层」。': 'Listening, text translation and X posts, with a free tier. If your project has billing turned on, switch off “free tier” under “More key options” below.', '去拿 Key': 'Get a key', '测试': 'Test',
     '听声音、翻文字、X 帖子都能做。': 'Listening, text translation and X posts.', '翻文字、X 帖子。听不了声音。': 'Text translation and X posts. Can’t listen to audio.',

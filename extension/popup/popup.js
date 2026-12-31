@@ -23,12 +23,13 @@ function paintSettings(s) {
   paintMode(s.subtitleMode || 'both');
   $('#xPostTools').checked = s.xPostTools !== false;
   $('#xEditTool').checked = s.xEditTool !== false;
-  const n = ['gemini', 'openai', 'claude', 'qwen', 'compat', 'cpa'].filter((id) => R.xKey(s, id)).length;
-  $('#state').className = 'state ' + (n ? 'ok' : 'no');
-  $('#state').textContent = n ? T(`填了 ${n} 家 Key`, `${n} provider${n === 1 ? '' : 's'} set up`) : T('还没填 Key', 'No key yet');
-  $('#setup').hidden = !!n; $('#page').hidden = !n;
+  const n = ['gemini', 'openai', 'claude', 'qwen', 'compat', 'cpa'].filter((id) => R.xKey(R.live(s), id)).length;
+  const free = s.keysOff || s.localFree !== false; // 不填 Key 也能用（本机听写 + Chrome 自带翻译）
+  $('#state').className = 'state ' + (n || free ? 'ok' : 'no');
+  $('#state').textContent = n ? T(`填了 ${n} 家 Key`, `${n} provider${n === 1 ? '' : 's'} set up`) : s.keysOff ? T('Key 都关着，用本机免费的', 'Keys off: using the free local mode') : free ? T('没填 Key，用本机免费的', 'No key: using the free local mode') : T('还没填 Key', 'No key yet');
+  $('#setup').hidden = !!n || free; $('#page').hidden = !n && !free;
   // 只填了 Claude、DeepSeek 这类：能翻文字，听不了声音
-  state.canHear = !!(s.keys.gemini || s.keys.geminiPaid || s.keys.openai || s.keys.qwen);
+  state.canHear = free || !!(s.keys.gemini || s.keys.geminiPaid || s.keys.openai || s.keys.qwen);
 }
 async function paintPage(over) {
   Object.assign(state, over || await XLS.bg('page.state', { tabId }).catch(() => ({})));

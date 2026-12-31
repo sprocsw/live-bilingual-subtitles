@@ -2,7 +2,7 @@
 
 **English** · [中文](README.md)
 
-If a video plays in a browser tab, click **Sub** for dual subtitles. On X there’s more: translate posts, ask about them, clean up drafts and save media. Free to use, source available, [no commercial use](#licence).
+If a video plays in a browser tab, click **Sub** for dual subtitles. On X there’s more: translate posts, ask about them, clean up drafts and save media. Subtitles and post translation work even without an API key. Free to use, source available, [no commercial use](#licence).
 
 It’s a helper: it makes videos and posts on X easier to understand.
 
@@ -44,7 +44,7 @@ Fix and EN only change the text in the box. **They never post for you.** Subtitl
 1. Get `live-bilingual-subtitles-….zip` from the [download page](https://github.com/sprocsw/live-bilingual-subtitles/releases/latest) and **unzip it** somewhere you won't delete it.
 2. Open `chrome://extensions` and turn on **Developer mode** in the top right.
 3. Click **Load unpacked** and pick the **`extension`** folder from the zip.
-4. The settings page opens by itself. Paste one API key and click **Test**.
+4. The settings page opens by itself. Paste one API key and click **Test**, or skip it and use the [free local mode](#no-key-at-all).
 5. Refresh any pages you already had open.
 
 A new install translates into your browser's language. To change it, click the extension icon and pick another one under **Translate to**.
@@ -53,7 +53,7 @@ It's worth pinning the icon: click the puzzle piece in Chrome's toolbar, then th
 
 ## Which API key?
 
-**Translation needs a key.** If you only want one, take [Gemini](https://aistudio.google.com/apikey), which has a free tier. Downloading and copying posts work without a key.
+With a key you get the big AI models: better translations, plus Ask, Fix, EN and Dub. If you only want one, take [Gemini](https://aistudio.google.com/apikey), which has a free tier.
 
 | | Videos without subtitles, live streams | Videos that already have subtitles | X posts | Voice-over |
 |---|---|---|---|---|
@@ -62,8 +62,21 @@ It's worth pinning the icon: click the puzzle piece in Chrome's toolbar, then th
 | Qwen (Alibaba Cloud Model Studio) | ✓ | ✓ | ✓ | ✓ |
 | Claude | | ✓ | ✓ | |
 | DeepSeek, Kimi and others | | ✓ | ✓ | |
+| **No key ([free local mode](#no-key-at-all))** | ✓ | ✓ | Translate only | |
 
 DeepSeek, Kimi and similar services go under **Other model**. Any OpenAI-compatible address works too: pick **Enter an address**.
+
+### No key at all?
+
+With no key, or when none of your providers work, your own computer does the job: [TinyASR](https://github.com/dkaraush/tinyasr) transcribes and Chrome's built-in translation translates. It's free, and the sound and subtitles stay on your computer.
+
+- **Works:** videos without subtitles, live streams, videos that already have subtitles, and translating X posts. **Doesn't work:** Ask, Fix, EN and Dub.
+- You need Chrome 138 or newer. The first time you use a language, it downloads a speech pack of about 35 MB, and Chrome downloads its own translation pack. After that it works offline.
+- It translates line by line, so it reads less smoothly than the big models. English has had the most testing. Chinese and Japanese only got one short clip each, and other languages haven't been tested.
+
+**Have keys but don't want to spend right now?** Turn on **Turn off all keys** at the top of the API keys page. Everything switches to the free local mode. Your keys stay saved and come back when you turn it off.
+
+### Codex
 
 You can also connect a ChatGPT account that has Codex, through a separate open-source program. OpenAI doesn't officially support this, and your account could be restricted. The steps and risks are in the [Chinese guide](README.md#有-codex-的可以不买-key).
 
@@ -72,7 +85,7 @@ You can also connect a ChatGPT account that has Codex, through a separate open-s
 **Cost**
 - The extension is free. **You pay the API providers yourself.** Prices and usage shown in the extension are estimates, so go by your bill, and set a spending limit with each provider.
 - It assumes your Gemini key is on the free tier. **If your key is linked to a paid account, open More key options and turn off "My Gemini key is on the free tier"**. Otherwise it always uses that key first.
-- If you add several keys and one stops working, it switches to the next one, which may cost money there. Untick any you don't want under Advanced.
+- If you add several keys and one stops working, it switches to the next one, which may cost money there. Untick any you don't want under Advanced, or turn on **Turn off all keys** to use none of them.
 - When Ask searches the web, Claude, OpenAI and Gemini may charge about 1 cent per search, plus usage for what it finds. Suggesting your next question uses a little more each time.
 
 **Keys**
@@ -81,7 +94,7 @@ You can also connect a ChatGPT account that has Codex, through a separate open-s
 
 **Privacy**
 - There is no server of mine and no data collection.
-- The sound, subtitles, posts and images you translate go straight to the AI provider you picked. Google may use free-tier Gemini content to improve its products.
+- When you use a key, the sound, subtitles, posts and images you translate go straight to the AI provider you picked. In the free local mode, the sound and subtitles stay on your computer. Google may use free-tier Gemini content to improve its products.
 - When a newer version of the model used for X posts comes out at the same or a lower price, the extension switches to it. If it costs more, you're asked first. Prices come from [OpenRouter](https://openrouter.ai/models)'s public list, and none of your content is sent. You can turn this off or switch back in the X posts settings.
 - To fetch long posts, conversations and download links, the post's ID is sent to [FxTwitter](https://github.com/FxEmbed/FxEmbed), a third-party service.
 - **Don't use it on private or confidential calls and videos.**

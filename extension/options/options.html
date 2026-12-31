@@ -31,7 +31,7 @@
       <!-- API Key：只管填 Key，和看现在能用什么 -->
       <section class="panel active" id="panel-keys">
         <h2 class="title"><i data-icon="key"></i>API Key</h2>
-        <p class="lead">填一家就能用。只想填一把的话选 Gemini，字幕和 X 帖子它都能做。Key 只存在这台电脑上。</p>
+        <p class="lead">填一家就能用，不填也有免费的（见下面）。只想填一把的话选 Gemini，字幕和 X 帖子它都能做。Key 只存在这台电脑上。</p>
 
         <div class="ai">
           <div><div class="lbl">让 AI 帮你配</div><div class="desc">点右边复制一段话，连同你的 Key 发给电脑上的 AI（Claude Code、Codex 这种能改文件的）。它写好以后，你点开插件就生效。</div></div>
@@ -39,7 +39,14 @@
           <div class="res" id="res-ai" role="status"></div>
         </div>
 
-        <div class="group">
+        <div class="group" id="offBox">
+          <div class="opt">
+            <div class="info"><div class="lbl">关闭所有 Key</div><div class="desc">打开后一把 Key 都不用，也不花钱。字幕和 X 帖子「翻」改用本机免费的；「问」「改」「英」「同」用不了。填好的 Key 都留着，关掉这个开关就恢复。</div></div>
+            <label class="switch"><input id="keysOff" type="checkbox" aria-label="关闭所有 Key"><span></span></label>
+          </div>
+        </div>
+
+        <div class="group" id="keyList">
           <div class="opt key">
             <div class="info"><div class="lbl">Gemini<span class="dot" id="dot-gemini"></span></div><div class="desc">听声音、翻文字、X 帖子都能做，有免费额度。绑了付费账号的，到下面「更多 Key 选项」关掉「免费层」。 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">去拿 Key</a></div></div>
             <div class="ctl"><input id="key-gemini" type="password" autocomplete="off" placeholder="AIza…" aria-label="Gemini Key"><button type="button" class="ghost" data-test="gemini">测试</button></div>
@@ -68,6 +75,19 @@
               <input id="tlModel" type="text" list="tlModels" placeholder="模型名，点开选" aria-label="模型名"><datalist id="tlModels"></datalist><button type="button" class="ghost" data-test="compat">测试</button>
             </div>
             <div class="res" id="res-compat"></div>
+          </div>
+        </div>
+
+        <h3 class="sub">不填 Key 也能用</h3>
+        <div class="group" id="localBox">
+          <div class="opt">
+            <div class="info"><div class="lbl">本机免费</div><div class="desc">没填 Key，或者填的几家都用不了时，用这台电脑自己听写（TinyASR）、翻译（Chrome 自带，138 以上）。不花钱，声音不发给别人。没有大模型准，也没有配音。</div></div>
+            <label class="switch"><input id="localFree" type="checkbox"><span></span></label>
+          </div>
+          <div class="opt key">
+            <div class="info"><div class="lbl">语言包</div><div class="desc">第一次用某种语言会自动下载，约 35 MB。也可以在这里先下好。<span id="localHave"></span></div></div>
+            <div class="ctl"><select id="localLang" aria-label="视频里说的语言"></select><button type="button" class="ghost" id="localGet">下载</button><button type="button" class="ghost" id="localClear">删掉语言包</button></div>
+            <div class="res" id="res-local" role="status"></div>
           </div>
         </div>
 
@@ -289,6 +309,7 @@
           </div>
           <div class="opt note" id="probeRes" hidden><div class="info"><div class="desc"></div></div></div>
         </div>
+        <div class="group" id="offNote" hidden><div class="opt note"><div class="info"><div class="desc">「关闭所有 Key」开着，现在都用本机免费的，下面先改不了。到「API Key」关掉它就恢复。</div></div></div></div>
         <div id="tiers"></div>
         <div class="group" style="margin-top:12px">
           <div class="opt">
@@ -349,6 +370,7 @@
 <script src="../ui/en.js"></script>
 <script src="../src/route-core.js"></script>
 <script src="../src/cs/common.js"></script>
+<script src="../local/packs.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

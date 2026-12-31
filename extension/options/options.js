@@ -21,6 +21,10 @@ async function load() {
   $('#key-openai').value = s.keys.openai;
   $('#key-qwen').value = s.keys.qwen;
   $('#geminiFreeTier').checked = !!s.geminiFreeTier;
+  $('#localFree').checked = localWas = s.localFree !== false;
+  $('#keysOff').checked = s.keysOff === true;
+  paintOff();
+  paintLocal();
   $('#key-geminiPaid').value = s.keys.geminiPaid || '';
   tiersState = structuredClone(s.tiers || XLSRoute.DEFAULT_TIERS());
   $('#liveUse').value = s.liveUse === 'voice' ? 'voice' : 'listen';
@@ -74,6 +78,17 @@ async function load() {
   preview();
   return s;
 }
+// 「关闭所有 Key」开着：只剩本机免费的，那个开关显示成开、不能关；原来开没开（localWas）留着，恢复时还给它
+let localWas = true;
+$('#localFree').addEventListener('change', (e) => { localWas = e.target.checked; });
+function paintOff() {
+  const off = $('#keysOff').checked;
+  document.body.classList.toggle('keys-off', off);
+  $('#localFree').checked = off || localWas;
+  $('#localFree').disabled = off;
+  $('#offNote').hidden = !off;
+}
+$('#keysOff').addEventListener('change', () => { paintOff(); renderXRoutes(); });
 function paidBox() { $('#paidBox').style.display = $('#geminiFreeTier').checked ? '' : 'none'; }
 
 // ---- 翻译模型：四档，每档省钱自动换 / 固定用一个 ----
@@ -85,13 +100,13 @@ async function renderTiers() {
   const st = await XLS.bg('tier.status', { settings: s }).catch(() => null);
   if (!st) return;
   $('#tiers').innerHTML = Object.entries(XLSRoute.TIERS).map(([t, meta]) => {
-    const ts = st.tiers[t], cfg = tiersState[t], fixed = cfg.mode === 'fixed', now = ts.cands.find((c) => c.id === ts.order[0] && c.hasKey);
+    const ts = st.tiers[t], cfg = tiersState[t], shut = s.keysOff, fixed = !shut && cfg.mode === 'fixed', now = ts.cands.find((c) => c.id === ts.order[0] && c.hasKey);
     const rows = ts.cands.map((c) => {
       const input = fixed
         ? `<input type="radio" name="pick-${t}" value="${c.id}"${cfg.pick === c.id ? ' checked' : ''}${c.hasKey ? '' : ' disabled'}>`
-        : `<input type="checkbox" value="${c.id}"${c.off ? '' : ' checked'}${c.hasKey ? '' : ' disabled'}>`;
+        : `<input type="checkbox" value="${c.id}"${c.off ? '' : ' checked'}${c.hasKey && !shut ? '' : ' disabled'}>`;
       const using = c.hasKey && ts.order[0] === c.id && !c.bad;
-      const pill = !c.hasKey ? T('<span class="pill">没填 Key</span>', '<span class="pill">No key</span>')
+      const pill = !c.hasKey && c.id === 'local' ? T('<span class="pill">已关</span>', '<span class="pill">Off</span>') : c.shut ? T('<span class="pill">已关</span>', '<span class="pill">Off</span>') : !c.hasKey ? T('<span class="pill">没填 Key</span>', '<span class="pill">No key</span>')
         : c.bad ? T(`<span class="pill bad">用不了</span>`, `<span class="pill bad">Not working</span>`)
         : fixed ? (cfg.pick === c.id ? T('<span class="pill ok">固定用它</span>', '<span class="pill ok">Always used</span>') : '')
         : c.off ? T('<span class="pill">不用</span>', '<span class="pill">Skipped</span>')
@@ -101,7 +116,7 @@ async function renderTiers() {
       return `<label class="cand${c.hasKey ? '' : ' nokey'}${using ? ' using' : ''}">${input}<div><b>${esc(c.name)}</b><span class="p">${esc(c.price)}</span>${why}</div>${pill}</label>`;
     }).join('');
     return `<div class="tier" data-tier="${t}"><div class="tier-hd"><div class="info"><div class="lbl">${TIER_NO[t]} ${esc(meta.name)}</div><div class="desc">${esc(meta.desc)}</div></div>` +
-      `<select class="tmode"><option value="auto"${fixed ? '' : ' selected'}>${T('自动换', 'Automatic')}</option><option value="fixed"${fixed ? ' selected' : ''}>${T('固定用一个', 'Always use one')}</option></select></div><details class="clist"${tierOpen.has(t) ? ' open' : ''}><summary>${now ? T('现在用 ', 'Using ') + esc(now.name) : T('还没有能用的', 'Nothing available yet')}<small>${T(`看全部 ${ts.cands.length} 个`, `See all ${ts.cands.length}`)}</small></summary><div class="cands">${rows}</div></details></div>`;
+      `<select class="tmode"${shut ? ' disabled' : ''}><option value="auto"${cfg.mode === 'fixed' ? '' : ' selected'}>${T('自动换', 'Automatic')}</option><option value="fixed"${cfg.mode === 'fixed' ? ' selected' : ''}>${T('固定用一个', 'Always use one')}</option></select></div><details class="clist"${tierOpen.has(t) ? ' open' : ''}><summary>${now ? T('现在用 ', 'Using ') + esc(now.name) : T('还没有能用的', 'Nothing available yet')}<small>${T(`看全部 ${ts.cands.length} 个`, `See all ${ts.cands.length}`)}</small></summary><div class="cands">${rows}</div></details></div>`;
   }).join('');
 }
 // 展开过的那几档，重画时还是展开的
@@ -143,7 +158,7 @@ $('#probeNow').addEventListener('click', async () => {
     const lines = Object.entries(r.results || {}).filter(([c, x]) => x && !seen.has(c) && seen.add(c)).map(([c, x]) =>
       T(`<b>${esc(CRED_NAMES[c] || c)}</b>：${x.ok ? '能用' : esc(XLSRoute.WHY[x.kind] || '出错') + '（' + esc(String(x.msg).slice(0, 90)) + '）'}`, `<b>${esc(CRED_NAMES[c] || c)}</b>: ${x.ok ? 'works' : esc(XLSRoute.WHY[x.kind] || 'error') + ' (' + esc(String(x.msg).slice(0, 90)) + ')'}`));
     box.hidden = false;
-    box.querySelector('.desc').innerHTML = lines.length ? lines.join('<br>') : T('还没填 Key。', 'No keys yet.');
+    box.querySelector('.desc').innerHTML = lines.length ? lines.join('<br>') : r.skipped ? T('Key 都关着，没有检查。', 'All keys are off, so nothing was checked.') : T('还没填 Key。', 'No keys yet.');
   } catch (e) {
     box.hidden = false; box.querySelector('.desc').textContent = T('检查失败：', 'Check failed: ') + e.message;
   } finally { btn.disabled = false; btn.textContent = T('重新检查', 'Check again'); probeState(); renderTiers(); }
@@ -156,6 +171,8 @@ function collect(prev) {
     keys: { gemini: $('#key-gemini').value.trim(), geminiPaid: $('#key-geminiPaid').value.trim(), openai: $('#key-openai').value.trim(), qwen: $('#key-qwen').value.trim(), claude: $('#key-claude').value.trim(), cpa: $('#key-cpa').value.trim() },
     cpaBase: $('#cpaBase').value.trim().replace(/\/+$/, ''),
     geminiFreeTier: $('#geminiFreeTier').checked,
+    localFree: localWas,
+    keysOff: $('#keysOff').checked,
     routeMode: 'auto',
     tiers: tiersState ? structuredClone(tiersState) : prev.tiers,
     liveUse: $('#liveUse').value,
@@ -353,6 +370,46 @@ async function testKey(p) {
   }
 }
 
+// ---- 不填 Key 也能用：语言包 ----
+async function paintLocal() {
+  const sel = $('#localLang'), was = sel.value || 'en';
+  const names = TINY.LANGS.filter((l) => l !== 'zh-Hant').map((l) => [l, XLSRoute.langName(l === 'zh-Hans' ? 'zh' : l)]);
+  const top = ['en', 'ja', 'ko', 'es', 'fr', 'de', 'ru', 'zh-Hans']; // 常见的放前面
+  names.sort((a, b) => ((top.indexOf(a[0]) + 1) || 99) - ((top.indexOf(b[0]) + 1) || 99) || a[1].localeCompare(b[1]));
+  sel.innerHTML = names.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('');
+  sel.value = was;
+  const store = await caches.open(TINY.CACHE), have = new Set((await store.keys()).map((r) => r.url));
+  const got = Object.entries(TINY.PACKS).filter(([f]) => have.has(TINY.key(f)));
+  const mb = Math.round(Object.entries({ ...TINY.BASE, ...TINY.PACKS }).reduce((n, [f, m]) => n + (have.has(TINY.key(f)) ? m.size : 0), 0) / 1e6);
+  $('#localHave').textContent = got.length ? T(`已下载：${got.map(([, m]) => m.langs.filter((l) => l !== 'zh-Hant').map((l) => XLSRoute.langName(l)).join('、')).join('、')}，共 ${mb} MB。`, ` Downloaded: ${got.map(([, m]) => m.langs.filter((l) => l !== 'zh-Hant').map((l) => XLSRoute.langName(l)).join(', ')).join(', ')} (${mb} MB).`) : '';
+  $('#localClear').hidden = !have.size;
+}
+// 听写包由后台下；Chrome 的翻译包在这里下（Chrome 要求用户点过才给下）
+$('#localGet').addEventListener('click', async () => {
+  const lang = $('#localLang').value, box = $('#res-local'), btn = $('#localGet');
+  btn.disabled = true; box.className = 'res'; box.textContent = T('下载中…', 'Downloading…');
+  const src = XLSRoute.trCode(lang), l = XLS.LANGS.find((x) => x.id === $('#targetLang').value), tgt = XLSRoute.LANG_CODE[l.name];
+  const tl = (async () => {
+    if (src === tgt) return '';
+    if (typeof Translator === 'undefined') return XLSRoute.localErr('NOTL');
+    const o = { sourceLanguage: src, targetLanguage: tgt };
+    if (await Translator.availability(o).catch(() => 'unavailable') === 'unavailable') return XLSRoute.localErr('TLLANG:' + src);
+    return Translator.create(o).then((t) => { t.destroy(); return ''; }, () => XLSRoute.localErr('TLDL'));
+  })();
+  try {
+    await XLS.bgLocal('local.get', { lang }, (m) => { box.textContent = m; });
+    box.textContent = T('听写包好了，正在下 Chrome 的翻译包…', 'Speech pack ready. Downloading Chrome’s translation pack…');
+    const bad = await tl;
+    box.className = 'res ' + (bad ? 'bad' : 'ok');
+    box.textContent = bad ? T('听写能用；翻译不行：', 'Transcription works; translation doesn’t: ') + bad : T('下好了，断网也能用', 'Ready. It works offline too');
+  } catch (e) { box.className = 'res bad'; box.textContent = e.message; } finally { btn.disabled = false; paintLocal(); }
+});
+$('#localClear').addEventListener('click', async () => {
+  await caches.delete(TINY.CACHE);
+  $('#res-local').className = 'res ok'; $('#res-local').textContent = T('删掉了，下次用时会再下', 'Deleted. They’ll be downloaded again when needed');
+  paintLocal();
+});
+
 // ---- 用量 ----
 async function renderUsage() {
   const s = await XLS.loadSettings();
@@ -497,7 +554,7 @@ $('#clear-all').addEventListener('click', async () => {
 document.querySelectorAll('button[data-test]').forEach((b) => b.addEventListener('click', () => testKey(b.dataset.test)));
 $('#geminiFreeTier').addEventListener('change', paidBox);
 // Key、和顺序有关的设置改了：四档的顺序跟着变
-['#openaiCredit', '#key-gemini', '#key-geminiPaid', '#key-openai', '#key-qwen', '#key-claude', '#tlGeminiKey', '#geminiCreditUsd', '#tlBase', '#tlKey', '#tlModel', '#geminiFreeTier', '#liveUse'].forEach((id) => $(id).addEventListener('change', () => setTimeout(renderTiers, 50)));
+['#openaiCredit', '#key-gemini', '#key-geminiPaid', '#key-openai', '#key-qwen', '#key-claude', '#tlGeminiKey', '#geminiCreditUsd', '#tlBase', '#tlKey', '#tlModel', '#geminiFreeTier', '#localFree', '#keysOff', '#liveUse'].forEach((id) => $(id).addEventListener('change', () => setTimeout(renderTiers, 50)));
 
 // ---- 改了就自动保存（停手半秒后存）----
 let saveTimer = 0;
@@ -567,7 +624,7 @@ const FETCH_MODELS = {
 async function refreshModels(force) {
   ({ modelLists = {} } = await chrome.storage.local.get('modelLists'));
   renderXRoutes();
-  const msg = [], now = Date.now(), s = collect(await XLS.loadSettings());
+  const msg = [], now = Date.now(), s = XLSRoute.live(collect(await XLS.loadSettings())); // Key 都关着就不去取
   const used = [...new Set(Object.keys(XLSRoute.X_FEATS).map((f) => xSel[f]?.via).filter(Boolean))];
   await Promise.all(used.map(async (id) => {
     const key = XLSRoute.xKey(s, id);
@@ -653,6 +710,7 @@ function renderXRoutes() {
       tlCompat: { base: compatBase(), key: $('#tlKey').value.trim(), model: $('#tlModel').value.trim() }, [f + 'Via']: via };
     const next = XLSRoute.xOrder(ks, f)[0];
     $(`#${f}ModelNote`).textContent = XLSRoute.xKey(ks, via) ? '' : next ? T(`${lineName(via)} 还没填 Key，现在用的是${lineName(next)}`, `No key for ${lineName(via)} yet, using ${lineName(next)} for now`) : T(`${lineName(via)} 还没填 Key`, `No key for ${lineName(via)} yet`);
+    if ($('#keysOff').checked) $(`#${f}ModelNote`).textContent = f === 'xTranslate' ? T('Key 都关着，现在用 X 和 Chrome 自带的翻译', 'All keys are off; using X’s and Chrome’s own translation') : T('Key 都关着，现在用不了', 'All keys are off, so this doesn’t work right now');
     // X 自带翻译：没有模型可选
     const own = f === 'xTranslate' && xOwnTl;
     for (const k of ['ModelSel', 'EffortSel']) $(`#${f}${k}`).disabled = own;
@@ -772,27 +830,30 @@ function preview() {
 
 // ---- 现在能用什么：每个功能用的是哪一家 ----
 async function renderStatus() {
-  const s = collect(await XLS.loadSettings());
+  const raw = collect(await XLS.loadSettings()), s = XLSRoute.live(raw), off = s.keysOff;
   const k = s.keys, rows = [];
+  const shut = T('Key 都关着，打开才能用', 'All keys are off; turn them on to use this');
   const row = (name, state, badge, desc, go) => rows.push({ name, state, badge, desc, go });
-  const st = (await XLS.bg('tier.status', { settings: s }).catch(() => null))?.tiers;
+  const st = (await XLS.bg('tier.status', { settings: raw }).catch(() => null))?.tiers;
   const names = (t, n = 3) => {
     const ts = st?.[t];
     if (!ts || !ts.order.length) return '';
     const nm = (id) => ts.cands.find((c) => c.id === id)?.short || id;
     return ts.order.slice(0, n).map(nm).join(' → ') + (ts.order.length > n ? ' …' : '') + (ts.mode === 'fixed' ? T('（固定）', ' (always)') : '');
   };
-  const ln = names(s.liveUse === 'voice' ? 'voice' : 'live') || names('voice'), rn = s.lookahead ? names('replay') : '', tn = names('text');
+  const ln = names(s.liveUse === 'voice' ? 'voice' : 'live') || names('voice') || names('live'), rn = s.lookahead ? names('replay') : '', tn = names('text');
   row(T('没有字幕的视频、直播', 'Videos without subtitles, live streams'), ln || rn ? 'ok' : 'warn', ln || rn ? T('能用', 'Ready') : T('缺 Key', 'Needs a key'), ln || rn ? ln || rn : T('填 Gemini、千问或 OpenAI', 'Add Gemini, Qwen or OpenAI'), ln || rn ? 'adv' : 'keys');
   if (s.ownSubs === 'off') row(T('自带外文字幕的视频', 'Videos with subtitles in another language'), 'no', T('已关', 'Off'), T('现在总是听声音', 'Always translating from the audio'), 'video');
   else row(T('自带外文字幕的视频', 'Videos with subtitles in another language'), tn ? 'ok' : 'warn', tn ? T('能用', 'Ready') : T('缺 Key', 'Needs a key'), tn || T('随便填一家', 'Add any provider'), tn ? 'adv' : 'keys');
-  row(T('「同」中文配音', '“Dub”: translated voice'), k.qwen ? 'ok' : ln ? 'warn' : 'no', k.qwen ? T('能用', 'Ready') : ln ? T('只有直播能用', 'Live only') : T('不能用', 'Not available'), k.qwen ? T('点了才花钱', 'Only costs money when you click it') : ln ? T('回放视频要配音，得填千问', 'Dubbing recorded videos needs a Qwen key') : T('填千问', 'Add a Qwen key'), k.qwen ? 'adv' : 'keys');
+  const vn = names('voice'); // 本机的不会出声音
+  row(T('「同」中文配音', '“Dub”: translated voice'), k.qwen ? 'ok' : vn ? 'warn' : 'no', k.qwen ? T('能用', 'Ready') : vn ? T('只有直播能用', 'Live only') : T('不能用', 'Not available'), k.qwen ? T('点了才花钱', 'Only costs money when you click it') : vn ? T('回放视频要配音，得填千问', 'Dubbing recorded videos needs a Qwen key') : off ? shut : T('填千问', 'Add a Qwen key'), k.qwen ? 'adv' : 'keys');
   const xr = (f) => XLSRoute.xOrder(s, f).slice(0, 2).map(lineName).join(' → ');
   const x1 = xr('xAnalyze'), x2 = xr('xEdit');
   if (!s.xPostTools) row(T('X 帖子「翻」「问」', 'X posts: translate and ask'), 'no', T('已关', 'Off'), T('帖子上不加按钮', 'No buttons on posts'), 'x');
+  else if (!x1 && s.localFree) row(T('X 帖子「翻」「问」', 'X posts: translate and ask'), 'warn', T('只有「翻」能用', 'Translate only'), off ? T('用 X 和 Chrome 自带的翻译；「问」要开着 Key 才能用', 'Uses X’s and Chrome’s own translation; asking needs your keys on') : T('用 X 和 Chrome 自带的翻译；「问」要填 Key', 'Uses X’s and Chrome’s own translation; asking needs a key'), 'keys');
   else row(T('X 帖子「翻」「问」', 'X posts: translate and ask'), x1 ? 'ok' : 'warn', x1 ? T('能用', 'Ready') : T('缺 Key', 'Needs a key'), x1 || T('随便填一家', 'Add any provider'), x1 ? 'x' : 'keys');
   if (!s.xEditTool) row(T('X 写回复「改」「英」', 'X replies: “Fix” and “EN”'), 'no', T('已关', 'Off'), T('回复框里不加按钮', 'No buttons in the reply box'), 'x');
-  else row(T('X 写回复「改」「英」', 'X replies: “Fix” and “EN”'), x2 ? 'ok' : 'warn', x2 ? T('能用', 'Ready') : T('缺 Key', 'Needs a key'), x2 || T('随便填一家', 'Add any provider'), x2 ? 'x' : 'keys');
+  else row(T('X 写回复「改」「英」', 'X replies: “Fix” and “EN”'), x2 ? 'ok' : 'warn', x2 ? T('能用', 'Ready') : off ? T('不能用', 'Not available') : T('缺 Key', 'Needs a key'), x2 || (off ? shut : T('随便填一家', 'Add any provider')), x2 ? 'x' : 'keys');
   $('#status').innerHTML = rows.map((r) => `<div class="st"><span class="badge ${r.state}">${esc(r.badge)}</span><div><div class="lbl">${esc(r.name)}</div><div class="desc">${esc(r.desc)}</div></div><button class="go" type="button" data-go="${r.go}" title="${T('去设置', 'Open settings')}" aria-label="${T('去设置', 'Open settings: ')}${esc(r.name)}">›</button></div>`).join('');
 }
 $('#status').addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) showPanel(b.dataset.go); });

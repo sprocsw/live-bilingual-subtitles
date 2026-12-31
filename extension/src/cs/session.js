@@ -65,9 +65,10 @@
     setDub(on) {
       on = !!on;
       if (on === this.dub || this.stopped) return;
-      if (on && !this._liveMode && !this.baseSettings.keys.qwen) {
+      const live = this._liveMode;
+      if (on && (live ? !XLSRoute.list('voice', this.baseSettings, this._health || {}, Date.now(), { dub: true }).length : !this.baseSettings.keys.qwen)) {
         this.ui.setDub(false);
-        this.ui.message(T('「同」要千问 Key：用它合成译文语音。到设置页「API Key」里填上千问的 Key', '“Dub” needs a Qwen key to create the translated voice. Add one under “API keys” in settings'), 8000);
+        this.ui.message(this.baseSettings.keysOff ? T('Key 都关着，「同」用不了：到设置页「API Key」关掉「关闭所有 Key」', '“Dub” needs a key, and all keys are off. Turn off “Turn off all keys” under “API keys” in settings') : live ? T('「同」要 Key：到设置页「API Key」里填千问、Gemini 或 OpenAI', '“Dub” needs a Qwen, Gemini or OpenAI key. Add one under “API keys” in settings') : T('「同」要千问 Key：用它合成译文语音。到设置页「API Key」里填上千问的 Key', '“Dub” needs a Qwen key to create the translated voice. Add one under “API keys” in settings'), 8000);
         return;
       }
       this.dub = on;
@@ -181,15 +182,29 @@
     _showModel() {
       if (!this.ui.setModel) return;
       if (this.cc) return this.ui.setModel({ label: this._tlVia ? T('字幕·', 'CC·') + this._tlVia : T('自带字幕', 'Own subs'), tip: T(`翻视频自带的${this.cc.label || ''}字幕${this._tlVia ? '，文字翻译用 ' + this._tlVia : ''}`, `Translating the video’s own ${this.cc.label || ''} subtitles${this._tlVia ? ', text translated by ' + this._tlVia : ''}`), menu: null });
+      if (this._mk === 'la' && this.la && this.la.usable && !this.isLive && this.la.local) return this.ui.setModel({ label: T('提前·本机', 'Ahead·Local'), tip: T('回放：TinyASR 在这台电脑上提前听写，再翻文字', 'Recorded video: TinyASR transcribes ahead on this computer, then the text is translated') + (this._tlVia ? T('（', ' (') + this._tlVia + T('）', ')') : ''), menu: null });
       if (this._mk === 'la' && this.la && this.la.usable && !this.isLive) return this.ui.setModel({ label: T('提前·Gemini', 'Ahead·Gemini'), tip: T('回放：Gemini Transcribe 提前听写，再翻文字', 'Recorded video: Gemini Transcribe transcribes ahead, then the text is translated') + (this._tlVia ? T('（', ' (') + this._tlVia + T('）', ')') : ''), menu: null });
       const r = this.cur;
       if (!r) return;
       const asr = r.tier === 'live';
       this.ui.setModel({
-        label: r.short + (asr && this._tlVia ? '+' + this._tlVia : ''),
+        label: r.short + (asr && this._tlVia && !(r.cred === 'local' && this._tlVia === r.short) ? '+' + this._tlVia : ''),
         tip: T(`${XLSRoute.TIERS[r.tier]?.name || ''}：${r.name}`, `${XLSRoute.TIERS[r.tier]?.name || ''} · ${r.name}`) + (asr ? T(`，译文由文字翻译${this._tlVia ? '（' + this._tlVia + '）' : ''}补上`, `, translated by the text translation model${this._tlVia ? ' (' + this._tlVia + ')' : ''}`) : '') + T('。点这里手动换', '. Click to switch'),
         menu: this.routes.map((x, i) => ({ i, name: x.name, tier: XLSRoute.TIERS[x.tier]?.name || '', on: i === this.ri, bad: x.bad ? XLSRoute.badText(x.bad) : '' })),
       });
+    }
+    // 翻到一半开关了「关闭所有 Key」：马上换，不接着花钱。文字翻译、提前听写每次都由后台重新看设置，这里只管正连着的那一家
+    rekey(s) {
+      if (this.stopped) return;
+      this.baseSettings = { ...s, dub: this.dub };
+      if (s.keysOff && this.dub) { this.ui.setDub(false); this.setDub(false); }
+      if (!this.routes) return;
+      this.routes = XLS.route(this.baseSettings, this._health || {});
+      if (this.la) this.la.local = XLSRoute.list('replay', this.baseSettings, this._health)[0]?.id === 'local';
+      this._tlVia = '';
+      if (this.halted) { this.halted = false; if (this.audio) this.audio.active = true; this.ui.setState('connecting'); }
+      if (this.audio && !this.cc) this._switchRoute(0); else this._useRoute(0);
+      this.ui.message(s.keysOff ? T('Key 都关了，改用本机免费的', 'All keys are off. Using the free local mode') : T('Key 又打开了', 'Keys are back on'), 4000);
     }
     // 在小菜单里手动选了第 i 个：这次就用它（设置页里能改成以后都固定用它）
     pickRoute(i) {
@@ -299,7 +314,10 @@
     async _startAudio(looping = false) {
       // 回放视频、有 Gemini Key：先用预读；拿不到声音（加密视频、没刷新页面）再退回实时翻译
       // 用户点工具栏图标（整页取声音）或设置成整页声音：尊重这个选择，不用预读
-      if (!this.isLive && this.settings.lookahead !== false && XLSRoute.list('replay', this.baseSettings, this._health).some((r) => !r.bad) && !this.forceTab && this.settings.audioSource !== 'tab') this.la = new XLS.Prefetcher(this);
+      if (!this.isLive && this.settings.lookahead !== false && XLSRoute.list('replay', this.baseSettings, this._health).some((r) => !r.bad) && !this.forceTab && this.settings.audioSource !== 'tab') {
+        this.la = new XLS.Prefetcher(this);
+        this.la.local = XLSRoute.list('replay', this.baseSettings, this._health)[0]?.id === 'local'; // 小标签一开始就写对
+      }
 
       let audio = null;
       try { audio = await this.openAudio(); } catch (e) {
@@ -458,6 +476,7 @@
       p.on('rotate', () => { if (p === this.provider) { this.nextRotateAt = 0; p.maxSessionSec = 0; } });
       // 听写 + 翻文字：文字翻译换了家、或者各家都翻不了，说一句（原文照常出）
       p.on('note', (n) => {
+        if (n.say && p === this.provider) this.ui.message(n.say, 2500);
         if (n.tl && n.tl !== this._tlVia) { this._tlVia = n.tl; this._showModel(); }
         if (n.tlErr && p === this.provider) this.ui.message(T('原文照常出，译文暂时翻不了：', 'The original text keeps showing, but it can’t be translated right now: ') + String(n.tlErr).slice(0, 80), 6000);
       });
