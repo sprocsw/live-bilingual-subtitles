@@ -27,7 +27,7 @@
   button.got, button.got:hover { color: rgb(0,186,124); }
   button.got:hover { background: rgba(0,186,124,.12); }
   button.busy { animation: blink 1s infinite; }
-  button.an { position: relative; }
+  button.an, button.why { position: relative; }
   button.has::after { content: ''; position: absolute; top: 3px; right: 2px; width: 5px; height: 5px; border-radius: 50%; background: rgb(29,155,240); }
   button.hold { color: rgb(29,155,240); background: rgba(29,155,240,.28); transform: scale(1.18); transition: transform .4s, background .4s; }
   button[hidden] { display: none; }
@@ -44,16 +44,17 @@
   let asked = new Set();  // 有分析或问答的帖子，「问」上点个小点
   const memoOn = () => settings?.xMemoDays !== 0 && XLS.alive();
   const pick = (t) => ({ q: t.q, a: t.a, src: t.src, via: t.via, at: t.at, stopped: t.stopped, hide: t.hide, next: t.next });
+  const trOf = (c) => (c.why && cache.get(c.key.slice(0, -4))?.tr) || c.tr; // 「分」的记录借用同一条帖子的译文
   async function save(c) {
     if (!c.key || c.gen !== gen || !memoOn()) return;
     const n = c.an, an = n && (n.text || n.turns.length) ? { text: n.text, src: n.src, via: n.via, at: n.at, ctx: n.ctx, hide: n.hide, next: n.next, turns: n.turns.map(pick) } : null;
-    const r = await XLS.bg('x.memoPut', { key: c.key, rec: { tr: [...c.tr], via: c.via, an, ...(c.who ? { who: c.who } : {}) } }).catch(() => null); // 存不上不影响用
+    const r = await XLS.bg('x.memoPut', { key: c.key, rec: { tr: [...trOf(c)], via: c.via, an, ...(c.who ? { who: c.who } : {}) } }).catch(() => null); // 存不上不影响用
     if (r?.up) c.up = r.up;
     if (r?.asked && c.gen === gen) { asked.add(c.key); showAllAsked(); hist.refresh(); }
   }
   // 打开前先取存下来的：别的标签页里刚问过的也能接上。最多等 2 秒，取不到就用页面上记着的
   async function recall(c) {
-    if (!c.key || !memoOn() || [...running.keys()].some((a) => cacheOf(a) === c)) return;
+    if (!c.key || !memoOn() || [...running.keys()].some((a) => cacheOf(a, c.why) === c)) return;
     const r = await Promise.race([XLS.bg('x.memoGet', { key: c.key }).catch(() => null), new Promise((res) => setTimeout(res, 2000))]);
     if (!(r?.up > (c.up || 0)) || c.gen !== gen) return;
     for (const [k, v] of r.tr || []) if (!c.tr.has(k)) c.tr.set(k, v);
@@ -70,7 +71,7 @@
   function forget() {
     gen++; cache.clear(); asked.clear();
     for (const art of [...running.keys()]) stopRun(art);
-    for (const b of document.querySelectorAll('.xls-an')) { const an = b.closest('article')?.querySelector('xls-xbtns')?.shadowRoot?.querySelector('.an'); b.remove(); an?.classList.remove('on', 'busy'); }
+    for (const b of document.querySelectorAll('.xls-an')) { const art = b.closest('article'); b.remove(); if (art) anOff(art); }
     showAllAsked(); hist.refresh();
   }
   const ago = (at) => { const h = (Date.now() - at) / 36e5, d = Math.floor(h / 24), n = d || Math.floor(h); return !(h >= 1) ? '' : d ? T(`${n} 天前`, `${n} day${n > 1 ? 's' : ''} ago`) : T(`${n} 小时前`, `${n} hour${n > 1 ? 's' : ''} ago`); };
@@ -462,7 +463,17 @@
     }
   }
 
-  // ---------- 「问」 ----------
+  // ---------- 「问」「分」 ----------
+  // 「分」（按钮 .why）和「问」（.an）共用下面这套：同一个框、一样能接着问，只是提示词不同、记录分开存。一条帖子同时只开一个框
+  const isWhy = (btn) => btn.classList.contains('why');
+  const anOff = (art) => art.querySelector('xls-xbtns')?.shadowRoot?.querySelectorAll('.an, .why').forEach((b) => b.classList.remove('on', 'busy'));
+  // 这个按钮自己的框开着就返回它；开着的是另一个按钮的就关掉
+  function myBox(art, btn) {
+    const box = art.querySelector('.xls-an');
+    if (!box || box.xlsWhy === isWhy(btn)) return box;
+    stopRun(art); box.remove(); anOff(art);
+    return null;
+  }
   function anchorFor(art) {
     // 底下那排回复、转发、点赞：新版认点赞按钮所在的那一排
     const like = [...art.querySelectorAll('[data-engagement-action="like"]')].find((b) => b.closest('article') === art);
@@ -478,7 +489,7 @@
     const color = getComputedStyle(art).color;
     box.style.cssText = `margin:10px 0 4px;padding:12px 14px;border:1px solid rgba(113,118,123,.45);border-radius:14px;color:${color};font:15px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;cursor:auto;user-select:text;`;
     box.innerHTML = html;
-    box.addEventListener('click', (e) => { stop(e); if (e.target.classList.contains('xls-x')) { box.remove(); if (cls === 'xls-an') { stopRun(art); art.querySelector('xls-xbtns')?.shadowRoot.querySelector('.an')?.classList.remove('on', 'busy'); } } });
+    box.addEventListener('click', (e) => { stop(e); if (e.target.classList.contains('xls-x')) { box.remove(); if (cls === 'xls-an') { stopRun(art); anOff(art); } } });
     const at = anchorFor(art);
     if (at) at.before(box); else art.appendChild(box);
     return box;
@@ -548,6 +559,7 @@
         <textarea rows="1" maxlength="4000" style="all:unset;flex:1;min-width:0;box-sizing:border-box;height:28px;max-height:160px;padding:3px 0;overflow-y:auto;font:15px/22px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;cursor:text"></textarea>
         <button type="button" class="xls-og" title="${T('换回改之前的', 'Go back to what you wrote')}" style="all:unset;flex:none;height:28px;min-width:28px;box-sizing:border-box;padding:0 5px;border-radius:14px;text-align:center;font:600 14px/28px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;cursor:pointer;color:rgb(113,118,123);display:none">${T('原', 'Undo')}</button><button type="button" class="xls-fix" title="${T('把问题改清楚：改错别字、去口头禅，不会发出去', 'Make the question clearer: fix typos and drop filler words. It won’t be sent')}" style="all:unset;flex:none;height:28px;min-width:28px;box-sizing:border-box;padding:0 5px;border-radius:14px;text-align:center;font:600 14px/28px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;cursor:pointer;color:rgb(29,155,240)">${T('改', 'Fix')}</button><button type="button" class="xls-to" style="all:unset;flex:none;height:28px;min-width:28px;box-sizing:border-box;padding:0 5px;border-radius:14px;text-align:center;font:600 14px/28px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;cursor:pointer;color:rgb(29,155,240)"></button>
         <button type="button" class="xls-send" style="all:unset;flex:none;width:28px;height:28px;border-radius:50%;background:rgb(29,155,240);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer"></button></div>`);
+    box.xlsWhy = !!c.why;
     const $ = (q) => box.querySelector(q);
     const list = $('.xls-secs'), row = $('.xls-ask'), input = $('textarea'), send = $('.xls-send'), fix = $('.xls-fix'), og = $('.xls-og'), toBtn = $('.xls-to'), errEl = $('.xls-err');
     // 在框里打字、粘贴，别让 X 当成对帖子的操作（回车会打开帖子）
@@ -627,7 +639,7 @@
     async function copyAll(b) {
       const { text, src, at, ctx, turns } = c.an;
       try {
-        await toClip(XLS.bg('x.askedCopy', { rec: { key: c.key || '', tr: [...c.tr], who: c.who, an: { text, src, at, ctx, turns: turns.map(pick) } } }));
+        await toClip(XLS.bg('x.askedCopy', { rec: { key: c.key || '', tr: [...trOf(c)], who: c.who, an: { text, src, at, ctx, turns: turns.map(pick) } } }));
         fail('');
         b.innerHTML = DONE; b.style.color = 'rgb(0,186,124)'; b.title = T('已复制', 'Copied');
         clearTimeout(b.xlsTimer);
@@ -720,7 +732,7 @@
     c.repaint = () => { if (box.isConnected) { sync(); size(); } };
     return { box, input, section, openAsk, answerHtml, sync, guess };
   }
-  const anTitle = (via, more = '') => T(`帖子分析 · ${via}${more}`, `Post explained · ${via}${more}`);
+  const anTitle = (why, via, more = '') => (why ? T(`发帖动机 · ${via}${more}`, `Why they posted it · ${via}${more}`) : T(`帖子分析 · ${via}${more}`, `Post explained · ${via}${more}`));
   const postMsg = (art) => ({ post: { ...readPost(art), parent: parentPost(art) }, id: postId(art) });
   // 「历史」页的「提问」列表上要显示的：作者、头像、正文、第一张图
   function whoOf(art) {
@@ -728,24 +740,24 @@
     const face = [...art.querySelectorAll('img[src*="/profile_images/"]')].find((i) => i.closest('article') === art);
     return { author: p.author, handle: p.handle, text: p.text.slice(0, 600), avatar: face?.src || '', pic: pic?.url || '', video: !!pic?.video };
   }
-  function cacheOf(art) {
-    const id = postId(art) || '', key = id + '|' + settings.targetLang;
-    const c = cache.get(key) || { key: id && key, gen, tr: new Map() };
+  function cacheOf(art, why) {
+    const id = postId(art) || '', key = id + '|' + settings.targetLang + (why ? '|why' : '');
+    const c = cache.get(key) || { key: id && key, why: !!why, gen, tr: new Map() };
     c.who ||= whoOf(art);
     cache.set(key, c);
     return c;
   }
   // 先取存下来的再打开；取的时候又点一下不算
   const opening = new WeakSet();
-  async function reopen(art, fn) {
+  async function reopen(art, btn, fn) {
     if (opening.has(art)) return;
     opening.add(art);
-    try { await recall(cacheOf(art)); } finally { opening.delete(art); }
+    try { await recall(cacheOf(art, isWhy(btn))); } finally { opening.delete(art); }
     if (art.isConnected) fn();
   }
   // 分析那段放回框里；标题最右边的 ↻ 是重新分析一次（存下来的可能是好几天前的）
   function putTop(top, art, btn, an) {
-    top.title(anTitle(an.via, ago(an.at) && ' · ' + ago(an.at)));
+    top.title(anTitle(isWhy(btn), an.via, ago(an.at) && ' · ' + ago(an.at)));
     top.html(md(an.text) + srcHtml(an.src));
     const re = top.el.querySelector('.xls-redo');
     re.style.display = 'inline';
@@ -754,11 +766,11 @@
   const oldTurns = (ui, c) => { for (const t of c.an.turns) { const s = ui.section(t); s.title(t.q); s.html(ui.answerHtml(t)); } };
   // 按住「问」：不分析，直接出输入框，只答用户问的。c.an.text 是空的就表示这条还没分析过
   function askPost(art, btn) {
+    let input = myBox(art, btn)?.querySelector('textarea');
     if (running.has(art)) return; // 正在写：不打断
-    let input = art.querySelector('.xls-an textarea');
     if (!input) {
       if (!XLS.alive()) return;
-      const c = cacheOf(art);
+      const c = cacheOf(art, isWhy(btn));
       c.an ||= { text: '', via: '', ctx: null, turns: [] };
       const ui = chatBox(art, btn, c);
       if (c.an.text) { putTop(ui.section(c.an, true), art, btn, c.an); } else {
@@ -777,12 +789,12 @@
     input.scrollIntoView({ block: 'nearest' });
   }
   function toggleAn(art, btn) {
-    const old = art.querySelector('.xls-an');
+    const old = myBox(art, btn);
     if (old || running.has(art)) { stopRun(art); old?.remove(); btn.classList.remove('on', 'busy'); return; }
-    reopen(art, () => analyze(art, btn));
+    reopen(art, btn, () => analyze(art, btn));
   }
   function analyze(art, btn, again) {
-    const c = cacheOf(art), was = c.an;
+    const why = isWhy(btn), c = cacheOf(art, why), was = c.an;
     if (!was?.text && !XLS.alive()) return;
     const ui = chatBox(art, btn, c);
     btn.classList.add('on');
@@ -793,11 +805,11 @@
       return;
     }
     const rec = {}, top = ui.section(rec, true);
-    top.title(anTitle(T('分析中…', 'Working on it…')));
+    top.title(anTitle(why, T('分析中…', 'Working on it…')));
     if (was) { for (const t of was.turns) t.hide = true; oldTurns(ui, c); } // 只问过没分析过，或重新分析：问过的收在下面
     const drop = () => { ui.box.remove(); btn.classList.remove('on', 'busy'); };
-    const ok = stream(art, ui.box, { ...postMsg(art), langName: targetName() }, {
-      text: (t, via, note, find) => { top.title(anTitle(via || T('分析中…', 'Working on it…'), T(' · 生成中…', ' · writing…'))); top.html(noteHtml(note) + md(t) + noteHtml(find)); },
+    const ok = stream(art, ui.box, { ...postMsg(art), why, langName: targetName() }, {
+      text: (t, via, note, find) => { top.title(anTitle(why, via || T('分析中…', 'Working on it…'), T(' · 生成中…', ' · writing…'))); top.html(noteHtml(note) + md(t) + noteHtml(find)); },
       done: (m) => {
         c.an = Object.assign(rec, { turns: [], ...c.an, text: m.text, src: m.src, via: m.via, ctx: m.ctx, at: Date.now(), hide: rec.hide });
         save(c);
@@ -806,7 +818,7 @@
         ui.guess(rec, m.route);
       },
       stop: drop,
-      fail: (e) => { drop(); if (e) showNote(art, T('分析失败：', 'Couldn’t explain this post: ') + e); else if (XLS.alive()) showNote(art, T('分析中断了，再点一次「问」试试', 'Interrupted. Click “Ask” again')); },
+      fail: (e) => { drop(); if (e) showNote(art, T('分析失败：', 'Couldn’t explain this post: ') + e); else if (XLS.alive()) showNote(art, T(`分析中断了，再点一次「${why ? '分' : '问'}」试试`, 'Interrupted. Click the button again')); },
     });
     if (!ok) { drop(); return; }
     ui.sync();
@@ -819,6 +831,8 @@
   // 英文界面里「翻」「问」没有对应的单字，用图标
   const TRANSLATE = ICON('<path d="M4 5h9"/><path d="M8.5 3v2"/><path d="M11.5 5c-.8 3.8-3.5 6.8-7 8.5"/><path d="M6 8.5c1 2 2.8 3.8 5 4.8"/><path d="M12.5 20.5l4-10 4 10"/><path d="M14 17h5"/>');
   const ASK = ICON('<path d="M20.5 11.5a8 8 0 0 1-8 8c-1.3 0-2.5-.3-3.6-.8L4 20l1.4-4.5A8 8 0 1 1 20.5 11.5z"/><path d="M10.2 9.3a2.4 2.4 0 0 1 4.6.9c0 1.6-2.3 1.9-2.3 3.2"/><path d="M12.5 16v.01"/>');
+  const EYE = ICON('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>');
+  const WHY_TIP = () => T('分析发帖动机：为什么发这条、真正想要什么', 'Why they posted this and what they’re really after');
   // 「问」：点一下是分析；按住不放 HOLD 毫秒是提问
   const HOLD = 450;
   function holdToAsk(btn, art) {
@@ -834,7 +848,7 @@
         const eat = (ev) => { ev.preventDefault(); ev.stopImmediatePropagation(); };
         const up = () => { removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true); setTimeout(() => removeEventListener('click', eat, true), 60); };
         addEventListener('click', eat, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
-        if (art.querySelector('.xls-an')) askPost(art, btn); else reopen(art, () => askPost(art, btn));
+        if (myBox(art, btn)) askPost(art, btn); else reopen(art, btn, () => askPost(art, btn));
       }, HOLD);
     });
     ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) => btn.addEventListener(n, off));
@@ -1127,7 +1141,7 @@
       host = document.createElement('xls-xbtns');
       const sr = host.attachShadow({ mode: 'open' });
       host.dataset.gen = GEN;
-      sr.innerHTML = T(`<style>${CSS}</style><button class="tl" type="button" title="翻译这条帖子">翻</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="复制这条帖子">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="点一下：分析这条帖子（背景、要点、立场、要注意的地方）\n按住：问你自己想问的">问</button>`, `<style>${CSS}</style><button class="tl" type="button" title="Translate this post" aria-label="Translate this post">${TRANSLATE}</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="Copy this post">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="Click: explain this post (background, key points, stance, what to watch out for)\nHold: ask your own question" aria-label="Ask about this post">${ASK}</button>`);
+      sr.innerHTML = T(`<style>${CSS}</style><button class="tl" type="button" title="翻译这条帖子">翻</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="复制这条帖子">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="点一下：分析这条帖子（背景、要点、立场、要注意的地方）\n按住：问你自己想问的">问</button><button class="why" type="button" title="${WHY_TIP()}">分</button>`, `<style>${CSS}</style><button class="tl" type="button" title="Translate this post" aria-label="Translate this post">${TRANSLATE}</button><button class="cp" type="button" title="${COPY_TIP()}" aria-label="Copy this post">${COPY}</button><button class="dl" type="button" hidden></button><button class="an" type="button" title="Click: explain this post (background, key points, stance, what to watch out for)\nHold: ask your own question" aria-label="Ask about this post">${ASK}</button><button class="why" type="button" title="${WHY_TIP()}" aria-label="${WHY_TIP()}">${EYE}</button>`);
       const tl = sr.querySelector('.tl'), an = sr.querySelector('.an'), cp = sr.querySelector('.cp');
       // 只认真实的鼠标点击（要花钱）；不让点击穿透到帖子（会打开帖子页）
       tl.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) toggleTl(art, tl); });
@@ -1137,6 +1151,8 @@
       dl.addEventListener('pointerenter', () => { const id = postId(art); if (id && XLS.alive()) XLS.bg('x.media', { post: {}, id }).catch(() => {}); }); // 鼠标移上来就先去取地址
       an.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) toggleAn(art, an); });
       holdToAsk(an, art);
+      const why = sr.querySelector('.why');
+      why.addEventListener('click', (e) => { e.preventDefault(); stop(e); if (e.isTrusted) toggleAn(art, why); });
       ['pointerdown', 'mousedown', 'mouseup', 'pointerup'].forEach((t) => host.addEventListener(t, stop));
     }
     host.toggleAttribute('data-line', !!line);
@@ -1163,19 +1179,21 @@
     const dlb = host.shadowRoot.querySelector('.dl');
     dlb.hidden = !hasMedia(art);
     showDl(art, dlb);
-    showAsked(art, host.shadowRoot.querySelector('.an'));
+    const whyBtn = host.shadowRoot.querySelector('.why');
+    whyBtn.hidden = settings.xWhy === false && !whyBtn.classList.contains('on');
+    showAsked(art, host.shadowRoot.querySelector('.an')); showAsked(art, whyBtn);
   }
   function showAsked(art, btn) {
-    const has = asked.has((postId(art) || '') + '|' + settings.targetLang);
+    const has = asked.has((postId(art) || '') + '|' + settings.targetLang + (isWhy(btn) ? '|why' : ''));
     if (btn.classList.contains('has') === has) return;
     btn.classList.toggle('has', has);
     btn.xlsTip ||= btn.title;
-    btn.title = has ? T('问过了，点开接着看', 'You asked about this. Click to pick up where you left off') : btn.xlsTip;
+    btn.title = has ? isWhy(btn) ? T('分析过了，点开接着看', 'Already done. Click to open it again') : T('问过了，点开接着看', 'You asked about this. Click to pick up where you left off') : btn.xlsTip;
   }
   const showAllAsked = () => {
     for (const art of allPosts()) {
       const h = art.querySelector('xls-xbtns');
-      if (h && h.dataset.gen === GEN && h.shadowRoot) showAsked(art, h.shadowRoot.querySelector('.an'));
+      if (h && h.dataset.gen === GEN && h.shadowRoot) for (const b of h.shadowRoot.querySelectorAll('.an, .why')) showAsked(art, b);
     }
   };
   // 「历史」页的「提问」（xhistory.js）

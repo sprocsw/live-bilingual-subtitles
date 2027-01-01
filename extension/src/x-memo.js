@@ -1,5 +1,5 @@
 // X 帖子的记录：翻译、分析、接着问的问答，存在这台电脑的浏览器里（单独一个库，不和字幕混在一起）
-// 一条记录：{ key: 帖子编号|目标语言, at: 最后一次打开, up: 最后一次改动, asked: 有分析或问答才有, who: 「提问」列表上显示的作者、头像、正文、图, tr: [[原文, 译文]], via, an: { text, src, via, at, ctx, turns, next } }
+// 一条记录：{ key: 帖子编号|目标语言（「分」的后面多一个 |why，和「问」各存各的）, at: 最后一次打开, up: 最后一次改动, asked: 有分析或问答才有, who: 「提问」列表上显示的作者、头像、正文、图, tr: [[原文, 译文]], via, an: { text, src, via, at, ctx, turns, next } }
 const DAY = 864e5;
 export const MEMO_DAYS = 90; // 多少天没打开就清理（设置项 xMemoDays，0 = 不保存）
 export const cutoff = (days, now = Date.now()) => (days > 0 ? now - days * DAY : Infinity);
@@ -75,7 +75,7 @@ export function card(r) {
   const an = r.an || {}, who = r.who || whoFrom(an.ctx), turns = (an.turns || []).filter((t) => t.a).map(({ q, a, src, at }) => ({ q, a, src, at }));
   // 有存着的译文就显示译文：翻译是按页面上一段一段存的，正文对得上的那段才是它的
   const tr = (r.tr || []).find(([from]) => from && who.text && (from === who.text || (from.length > 20 && who.text.length > 20 && (who.text.startsWith(from) || from.startsWith(who.text)))));
-  return { key: r.key, id: r.key.split('|')[0], ...who, tr: tr?.[1] || '', at: Math.max(turns.at(-1)?.at || 0, an.text ? an.at || 0 : 0) || r.up || r.at, turns, an: an.text ? { text: an.text, src: an.src } : null };
+  return { key: r.key, id: r.key.split('|')[0], why: r.key.endsWith('|why'), ...who, tr: tr?.[1] || '', at: Math.max(turns.at(-1)?.at || 0, an.text ? an.at || 0 : 0) || r.up || r.at, turns, an: an.text ? { text: an.text, src: an.src } : null };
 }
 // 只是列出来，不算「打开过」，不改 at
 export const list = (days) => tx('readonly', async (s) => {

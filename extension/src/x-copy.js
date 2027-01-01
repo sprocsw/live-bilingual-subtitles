@@ -110,7 +110,7 @@ export function askedText(recs, now = Date.now()) {
       [(list.length > 1 ? `${i + 1}. ` : '') + who(c.author, c.handle), c.id && `https://x.com/${c.handle ? c.handle.slice(1) : 'i'}/status/${c.id}`, p.time && T('发帖：', 'Posted: ') + (localTime(p.time) || p.time), T('提问：', 'Asked: ') + localTime(c.at)].filter(Boolean).join('\n'),
       T('【帖子】\n', '[Post]\n') + (p.text || T('（没有文字）', '(no text)')),
       c.tr && T('【译文】\n', '[Translation]\n') + c.tr,
-      c.an && T('【帖子分析】\n', '[Post explained]\n') + c.an.text.trim() + sources(c.an.src),
+      c.an && (c.why ? T('【发帖动机】\n', '[Why they posted it]\n') : T('【帖子分析】\n', '[Post explained]\n')) + c.an.text.trim() + sources(c.an.src),
       ...c.turns.map((t) => T('【问】', '[Question] ') + t.q.trim() + T('\n【答】', '\n[Answer] ') + t.a.trim() + (stopped.has(t.at) ? T('（没写完就停了）', ' (stopped early)') : '') + sources(t.src)),
     ].filter(Boolean).join('\n\n');
   });

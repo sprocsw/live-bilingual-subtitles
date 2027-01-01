@@ -76,7 +76,7 @@
         tab = document.createElement('xls-xasktab');
         tab.dataset.gen = GEN;
         const sr = tab.attachShadow({ mode: 'open' });
-        sr.innerHTML = `<style>${TABCSS}</style><button type="button" role="tab" aria-selected="false" title="${T('用「问」问过、分析过的帖子', 'Posts you’ve asked about')}">${T('提问', 'Asked')}</button>`;
+        sr.innerHTML = `<style>${TABCSS}</style><button type="button" role="tab" aria-selected="false" title="${T('用「问」「分」问过、分析过的帖子', 'Posts you’ve asked about')}">${T('提问', 'Asked')}</button>`;
         sr.querySelector('button').addEventListener('click', (e) => { e.stopPropagation(); if (open) scrollTo({ top: 0, behavior: 'smooth' }); else show(); });
       }
       if (list.lastElementChild !== tab) list.append(tab);
@@ -162,7 +162,7 @@
     function html(c) {
       const k = word(), full = opened.has(c.key), name = c.author || c.handle || T('帖子', 'Post'), ch = [...name.replace(/^@/, '')][0] || '?', n = c.turns.length, tint = TINT[[...name].reduce((a, x) => a + x.codePointAt(0), 0) % TINT.length];
       const turn = (t) => `<div class="turn"><div class="q"><span>${T('问', 'Q')}</span><span>${mark(t.q)}</span></div><div class="a">${full ? md(t.a) + srcHtml(t.src) : mark(plain(t.a), true)}</div></div>`;
-      const an = () => `<div class="turn"><div class="tag">${T('帖子分析', 'Post explained')}</div><div class="a">${full ? md(c.an.text) + srcHtml(c.an.src) : mark(plain(c.an.text), true)}</div></div>`;
+      const an = () => `<div class="turn"><div class="tag">${c.why ? T('发帖动机', 'Why they posted it') : T('帖子分析', 'Post explained')}</div><div class="a">${full ? md(c.an.text) + srcHtml(c.an.src) : mark(plain(c.an.text), true)}</div></div>`;
       const last = (k && c.turns.findLast((t) => inTurn(t, k))) || (k && c.an && plain(c.an.text).toLowerCase().includes(k) ? null : c.turns.at(-1));
       const more = full ? T('收起', 'Show less') : n > 1 ? T(`展开全部 ${n} 次问答`, `Show all ${n} questions`) : T('展开', 'Show more');
       const text = c.tr || c.text;

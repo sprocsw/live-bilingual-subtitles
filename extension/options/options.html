@@ -202,6 +202,10 @@
             <label class="switch"><input id="xPostTools" type="checkbox"><span></span></label>
           </div>
           <div class="opt">
+            <div class="info"><div class="lbl">显示「分」</div><div class="desc">分析发帖动机：为什么发这条、真正想要什么。除了帖子，还会看他的账号资料、这条的数据和评论。说的是最可能的情况，不是定论。</div></div>
+            <label class="switch"><input id="xWhy" type="checkbox"><span></span></label>
+          </div>
+          <div class="opt">
             <div class="info"><div class="lbl">「问」可以上网查</div><div class="desc">问到最新消息、价格、是真是假时，自己上网查了再答，下面列出来源。查的时候会慢几秒到十几秒。用 Claude、OpenAI、Gemini 的 Key，查一次可能另收 1 美分左右。「其他模型」里只有接 CPA 的 GPT 能联网。</div></div>
             <label class="switch"><input id="xAskWeb" type="checkbox"><span></span></label>
           </div>
@@ -259,7 +263,7 @@
           <select id="xTranslateModelSel" class="xmodel" data-feat="xTranslate" aria-label="翻译用哪个模型"></select>
           <select id="xTranslateEffortSel" class="xeffort" data-feat="xTranslate" aria-label="翻译想多久"></select>
           <div class="desc note" id="xTranslateModelNote"></div>
-          <div class="lbl">「问」分析和提问</div>
+          <div class="lbl">「问」「分」</div>
           <select id="xAnalyzeVia" class="xvia" data-feat="xAnalyze" aria-label="分析和提问用哪家"></select>
           <select id="xAnalyzeModelSel" class="xmodel" data-feat="xAnalyze" aria-label="分析和提问用哪个模型"></select>
           <select id="xAnalyzeEffortSel" class="xeffort" data-feat="xAnalyze" aria-label="分析和提问想多久"></select>

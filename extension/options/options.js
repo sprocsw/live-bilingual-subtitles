@@ -49,6 +49,7 @@ async function load() {
   $('#geminiCreditUsd').value = s.geminiCreditUsd ?? 8;
   $('#openaiCredit').checked = s.openaiCredit !== false;
   $('#xPostTools').checked = s.xPostTools !== false;
+  $('#xWhy').checked = s.xWhy !== false;
   $('#xAskWeb').checked = s.xAskWeb !== false;
   $('#xAskNext').checked = s.xAskNext !== false;
   $('#xMemoDays').value = memoWas = String(s.xMemoDays ?? 90);
@@ -194,6 +195,7 @@ function collect(prev) {
     geminiCreditUsd: Math.max(0, Number($('#geminiCreditUsd').value) || 0),
     openaiCredit: $('#openaiCredit').checked,
     xPostTools: $('#xPostTools').checked,
+    xWhy: $('#xWhy').checked,
     xAskWeb: $('#xAskWeb').checked,
     xAskNext: $('#xAskNext').checked,
     xMemoDays: Number($('#xMemoDays').value),

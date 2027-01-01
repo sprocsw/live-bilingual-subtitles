@@ -6,6 +6,7 @@ import { mediaPlan, mediaUrlOk, isGif } from './x-media.js';
 import { plan, newer, seriesOf, priceTable } from './model-up.js';
 import { canWeb, fillWeb, toResponses, toGemini, collector } from './x-web.js';
 import * as memo from './x-memo.js';
+import { whyPrompt, whyFacts, whyEnd } from './x-why.js';
 import { askRules, askChat, guessChat, cleanGuess } from './next-ask.js';
 import { editPrompt, askEditPrompt, shortenPrompt, cleanEdit, editDiff, xLen, X_MAX, EDIT_LANGS } from './x-edit.js';
 // 后台：字幕缓存（IndexedDB）、用量统计、给 WebSocket 握手加鉴权头（declarativeNetRequest）
@@ -1133,8 +1134,21 @@ async function xParentFill(post, id) {
   const t = up.created_timestamp ? new Date(up.created_timestamp * 1000).toISOString() : '';
   return { ...post, parent: { ...fxPost(up), rel: 'reply', time: t } };
 }
+// 「分」要的材料：最多等 6 秒，取不到就只看帖子本身。引用了别人的，再取那条底下作者自己补的话，最多再等 2.5 秒
+async function xFacts(id) {
+  if (!/^\d+$/.test(id || '')) return whyFacts(null);
+  try {
+    const settings = await useSettings();
+    const talk = async (n, ms) => { const r = await fetch((settings?.devEndpoints?.fxTalk || 'https://api.fxtwitter.com/2/conversation/') + n, { signal: AbortSignal.timeout(ms) }); return r.ok ? r.json() : null; };
+    const d = await talk(id, 6000), q = d?.status?.quote;
+    const more = /^\d+$/.test(q?.id || '') && q.author?.screen_name !== d.status.author?.screen_name;
+    return whyFacts(d, more ? await talk(q.id, 2500).catch(() => null) : null);
+  } catch (e) { return whyFacts(null); }
+}
 // 「问」的提示词：折叠的帖子先取全文。点一下是整条分析；按住提问（direct）只给帖子内容，问题接在后面
-async function xAnalyzePrompt({ post, id, langName }, direct) {
+// why：「分」，看发帖人图什么，多带账号资料、数据和评论
+async function xAnalyzePrompt({ post, id, langName, why }, direct) {
+  const facts = why ? xFacts(id) : null; // 和取全文同时进行，不多等
   const q = post.quote;
   const qEmpty = q && !q.text && !q.images?.length;
   if ((post.truncated || q?.truncated || qEmpty) && /^\d+$/.test(id || '')) {
@@ -1148,6 +1162,11 @@ async function xAnalyzePrompt({ post, id, langName }, direct) {
   }
   post = await xParentFill(post, id);
   const pics = xPics(post);
+  if (why && !direct) {
+    const d = new Date(), text = xPostText({ ...post, pics: pics.note });
+    const video = [...(post.images || []), ...(q?.images || [])].some((x) => x.video) ? '\n\n（视频只给了封面图，你听不到、看不到内容。）' : '';
+    return { prompt: `${whyPrompt(langName, `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`)}\n\n${askRules(langName)}\n\n=== 材料 ===\n${text}${video}\n\n${await facts}\n\n${whyEnd(langName)}`, images: pics.urls, text: xPostText({ ...post, pics: '' }), at: Date.now() };
+  }
   const d = new Date(), lead = `今天是 ${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日（读者当地）。你是一位熟悉科技、政治、商业和网络文化的资深分析员。下面是一条 X（推特）帖子${[pics.urls.length ? '附图已附上' : '', post.parent ? '它是一条回复，先附上了它回复的那条' : ''].filter(Boolean).join('；').replace(/^(.+)$/, '（$1）')}。`;
   const prompt = direct ? `${lead}读者看了它，有问题要问你。${askRules(langName, true)}\n\n` + xPostText({ ...post, pics: pics.note }) : `${lead}请用${langName}帮读者看懂它：\n` +
     `1. 一句话概括：这条帖子在说什么。\n2. 背景：涉及的人物、机构、事件和来龙去脉（你确定知道的、或者查到的才写；不确定的明确说"不确定"，不要编）。\n` +

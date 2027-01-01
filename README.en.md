@@ -21,6 +21,7 @@ It’s a helper: it makes videos and posts on X easier to understand.
 | X posts | Translate icon | The post in your language, right in place. **Show original** brings it back |
 | X posts | Click the question bubble | The context, key points and stance. Then keep asking follow-ups |
 | X posts | Hold the question bubble | A text box. Ask your own question and get just that answer |
+| X posts | Click the eye | Why someone likely posted this and what they’re after, with the evidence. You can ask follow-ups too |
 | X posts | Copy icon | The full text, links and quoted post |
 | X posts | ↓ | The best-quality video or full-size images. GIFs are saved as real GIFs |
 | X reply and post box | **Fix** | Your rough or dictated draft, cleaned up in the same language. Past 280, click Short to trim it |
@@ -94,9 +95,9 @@ You can also connect a ChatGPT account that has Codex, through a separate open-s
 
 **Privacy**
 - There is no server of mine and no data collection.
-- When you use a key, the sound, subtitles, posts and images you translate go straight to the AI provider you picked. In the free local mode, the sound and subtitles stay on your computer. Google may use free-tier Gemini content to improve its products.
+- When you use a key, the sound, subtitles, posts and images you translate go straight to the AI provider you picked. When you ask why someone posted something, the author's public profile and some of the replies go too. In the free local mode, the sound and subtitles stay on your computer. Google may use free-tier Gemini content to improve its products.
 - When a newer version of the model used for X posts comes out at the same or a lower price, the extension switches to it. If it costs more, you're asked first. Prices come from [OpenRouter](https://openrouter.ai/models)'s public list, and none of your content is sent. You can turn this off or switch back in the X posts settings.
-- To fetch long posts, conversations and download links, the post's ID is sent to [FxTwitter](https://github.com/FxEmbed/FxEmbed), a third-party service.
+- To fetch long posts, conversations, author profiles, replies and download links, the post's ID is sent to [FxTwitter](https://github.com/FxEmbed/FxEmbed), a third-party service.
 - **Don't use it on private or confidential calls and videos.**
 
 **Everyday use**
